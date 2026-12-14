@@ -325,14 +325,16 @@ legend {
   padding-inline: 4px;
   flex: 1;
 }
+.today-overview {
+  display: contents;
+}
 .today-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(275px, 1fr);
   gap: 18px;
   align-items: start;
 }
-.timeline,
-.focus-card {
+.timeline {
   padding: 20px;
 }
 .right-rail {
@@ -341,7 +343,7 @@ legend {
 }
 .focus-card {
   display: grid;
-  gap: 14px;
+  container-type: inline-size;
 }
 .gridhead,
 .gridinner,
@@ -362,7 +364,7 @@ legend {
 .gridhead > div {
   flex: 1;
   text-align: center;
-  padding: 12px 0;
+  padding: 6px 0;
 }
 .gridhead > div:first-child {
   flex: 0 0 50px;
@@ -393,7 +395,7 @@ legend {
   overflow: hidden;
 }
 .many .gridscroll {
-  height: max(240px, calc(100dvh - 202px));
+  height: max(240px, calc(100dvh - 190px));
 }
 .axis {
   position: relative;
@@ -549,6 +551,10 @@ legend {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
+}
+.week-range {
+  font-size: 16px;
+  white-space: nowrap;
 }
 .week-header .icon {
   border: 1px solid var(--border);
@@ -1043,13 +1049,41 @@ legend {
     margin: 0;
     padding: 20px 15px 125px;
   }
+  .today-page {
+    padding-top: 12px;
+  }
   .today-head {
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 15px;
+    gap: 6px;
   }
   .today-head h1 {
+    font-size: 23px;
     line-height: 1.2;
+    white-space: nowrap;
+  }
+  .today-head h1 span {
+    color: var(--muted);
+    font-weight: 550;
+    font-size: 17px;
+  }
+  .today-head .quick-toggle {
+    color: var(--primary);
+    background: var(--pale);
+    border-color: transparent;
+  }
+  .today-head .quick-toggle[aria-expanded="true"] {
+    color: var(--ink);
+    background: white;
+    border-color: var(--border);
+  }
+  .today-overview {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .today-overview:has(.one) {
+    min-height: calc(100dvh - 72px - max(6px, env(safe-area-inset-bottom)));
   }
   .today-layout {
     display: flex;
@@ -1059,23 +1093,14 @@ legend {
   .today-layout > * {
     width: 100%;
   }
-  .focus-card {
-    padding: 11px 13px;
-    gap: 7px;
-    border-radius: 10px;
-  }
-  .focus-card .pill {
-    background: none;
-    font-size: 12px;
-    padding: 0;
-  }
   .focus-card h2 {
     font-size: 17px;
   }
-  .focus-card .text-btn {
-    font-size: 12px;
-  }
   .timeline {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1084,49 +1109,111 @@ legend {
   .timeline h2 {
     font-size: 20px;
   }
-  .gridscroll {
-    height: clamp(350px, calc(100dvh - 300px), 640px);
+  .timeline .one {
+    flex: 1;
+    position: relative;
+    min-height: 260px;
+    margin-top: 6px;
+    isolation: isolate;
+  }
+  .one .gridscroll {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    overscroll-behavior-y: auto;
+  }
+  .one .nowline {
+    z-index: 2;
+    background: linear-gradient(
+      to right,
+      #ef5969 0%,
+      #ef596944 20%,
+      #ef596922 80%,
+      #ef5969 100%
+    );
+  }
+  .agenda-name {
+    gap: 8px;
+  }
+  .jump-now {
+    font-size: 13px;
+    gap: 4px;
+    min-height: 38px;
+    padding: 3px;
+    color: var(--primary);
+  }
+  .timeline:has(.one) .day-totals {
+    order: 1;
+    margin: 4px 0;
   }
   .axis {
     flex-basis: 44px;
   }
 
-  .week-header {
-    align-items: flex-start;
+  .week-page {
+    padding-top: 10px;
   }
-  .week-header .row {
-    gap: 3px;
-    font-size: 13px;
+  .week-page:has(.many) {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 57px - max(6px, env(safe-area-inset-bottom)));
+    padding-bottom: 0;
   }
-  .week-header .icon {
-    padding: 1px;
-    border: 0;
+  .week-page:has(.many):has(~ .mini-bar) {
+    padding-bottom: 48px;
   }
-  .week-header .row > button:last-child {
-    font-size: 11px;
-    padding: 2px 4px;
-  }
-  .week-header .segments {
-    margin-top: 5px;
-  }
-  .week-header .segments button {
-    font-size: 13px;
-    padding: 5px 11px;
+  .week-page ~ .mini-bar {
+    bottom: calc(64px + max(6px, env(safe-area-inset-bottom)));
     white-space: nowrap;
+    overflow: hidden;
   }
-  .many {
+  .week-page ~ .mini-bar .mini-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .week-page .week-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 0;
+  }
+  .week-page .pool {
+    order: 0;
+  }
+  .week-page .many {
+    display: flex;
+    flex-direction: column;
     margin: 0 -15px;
     border-radius: 0;
   }
   .many .gridscroll {
-    height: max(240px, calc(100dvh - 272px));
+    /* Keep the measured height independent of the time scale. */
+    contain: size;
+    height: auto;
+    flex: 1 0 240px;
   }
   .many .axis,
   .gridhead > div:first-child {
     flex-basis: 43px;
   }
+  .gridhead {
+    overflow: hidden;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
   .gridhead > div {
-    font-size: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 0;
+    height: 32px;
+    font-size: 13px;
+  }
+  .gridhead .today-num {
+    width: 21px;
+    height: 21px;
   }
   .many .tile-body {
     font-size: 12px;
@@ -1787,13 +1874,9 @@ legend {
 .evening-time .chip > svg:first-child {
   display: none;
 }
-@media (max-width: 767px) {
-  .one .gridscroll {
-    height: clamp(295px, calc(100dvh - 464px), 600px);
-  }
-}
 /* Today's current block and elapsed records */
 .today-layout > *,
+.today-overview > *,
 .right-rail > *,
 .daily-actions,
 .goal-row,
@@ -1803,7 +1886,8 @@ legend {
   min-width: 0;
 }
 .focus-card {
-  gap: 10px;
+  gap: 8px;
+  padding: 15px;
   border-color: #d8d8fb;
   background: linear-gradient(120deg, #f5f5ff, white 78%);
   overflow-wrap: anywhere;
@@ -1852,18 +1936,38 @@ legend {
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 3px;
 }
 .daily-actions button {
-  flex: 1 0 auto;
-  font-size: 14px;
-  min-height: 41px;
-  padding: 7px 8px;
+  flex: 0 0 auto;
+  font-size: 13px;
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 7px;
   gap: 4px;
   white-space: nowrap;
 }
+.daily-actions button svg {
+  width: 14px;
+  height: 14px;
+}
 .daily-actions .text-btn {
-  flex: 0 0 auto;
+  padding-inline: 5px;
+}
+@container (max-width: 300px) {
+  .daily-actions button {
+    padding-inline: 6px;
+  }
+  .daily-actions svg {
+    display: none;
+  }
+  .focus-heading .focus-title {
+    font-size: 17px;
+    gap: 2px;
+  }
+  .focus-heading .left-time {
+    font-size: 13px;
+  }
 }
 .timer-controls .segments button {
   font-size: 14px;
@@ -2180,8 +2284,7 @@ legend {
     color: #69778f;
     font-size: 14px;
   }
-  .quick button,
-  .week-toolbar button {
+  .quick button {
     min-height: 40px;
     font-size: 13px;
     padding: 6px 8px;
@@ -2193,9 +2296,6 @@ legend {
   .board section h3 {
     margin-top: 5px;
     font-size: 15px;
-  }
-  .week-mode {
-    max-width: 235px;
   }
 }
 .task-extra {
@@ -2242,10 +2342,6 @@ legend {
   .goals h2 {
     font-size: 17px;
   }
-  .daily-actions button {
-    padding: 6px;
-    font-size: 13px;
-  }
   .board {
     grid-template-columns: 1fr 1fr;
   }
@@ -2271,24 +2367,39 @@ legend {
     font-size: 19px;
   }
   .focus-card {
+    gap: 2px;
+    padding: 7px 10px 9px;
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 11px;
+  }
+  .focus-card .focus-heading {
     gap: 7px;
-    padding: 14px;
   }
   .focus-card .pill {
-    padding: 4px 9px;
-    font-size: 13px;
+    padding: 3px 7px;
+    font-size: 12px;
+    flex-shrink: 0;
   }
   .focus-card .focus-title {
-    font-size: 20px;
+    font-size: 17px;
+    margin-right: auto;
+    gap: 1px;
+    min-height: 26px;
   }
-  .focus-card .next-line {
-    font-size: 13px;
-    padding-top: 7px;
+  .focus-title span,
+  .focus-card .focus-info {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
   }
-  .daily-actions button {
-    min-height: 42px;
-    padding: 7px 5px;
+  .focus-card p {
     font-size: 13px;
+    color: #526079;
+  }
+  .focus-card .left-time,
+  .focus-card .warning {
+    font-size: 13px;
+    white-space: nowrap;
   }
   .day-totals {
     margin: 3px 0 7px;
@@ -2319,34 +2430,119 @@ legend {
   .goal-needed .today-in {
     min-height: 40px;
   }
-  .week-mode {
-    max-width: none;
-  }
-  .week-header {
-    margin-bottom: 10px;
-    gap: 4px;
+  .week-header,
+  .week-toolbar {
+    gap: 8px;
+    margin-bottom: 8px;
     flex-wrap: wrap;
   }
-  .week-header .segments button {
-    min-width: 41px;
-    min-height: 36px;
-    padding: 5px 9px;
+  .week-header .row {
+    gap: 4px;
   }
-  .week-header .row > button:last-child {
-    min-height: 34px;
-    font-size: 12px;
-    padding: 4px 6px;
+  .week-range {
+    font-size: 16px;
+    margin-inline: 4px;
+  }
+  .week-header button,
+  .week-toolbar button {
+    font-size: 13px;
+    white-space: nowrap;
+    min-height: 32px;
+    padding: 4px 8px;
+    border-radius: 8px;
   }
   .week-header .icon {
+    padding: 0;
     min-width: 30px;
-    min-height: 36px;
+  }
+  .week-header .mobile-actions button {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 5px 7px;
+    gap: 4px;
+  }
+  .week-toolbar .segments {
+    flex: 0 0 auto;
+  }
+  .week-toolbar .segments + .segments {
+    margin-left: 6px;
+  }
+  .week-mode button {
+    flex: auto;
+    padding-inline: 12px;
+  }
+  .week-toolbar .pool-toggle {
+    margin-left: auto;
   }
   .timer-controls .segments button {
     font-size: 13px;
   }
 }
+@media (max-width: 400px) {
+  .gridhead:has(> :nth-child(8)) > div {
+    font-size: 11px;
+    gap: 1px;
+  }
+  .gridhead:has(> :nth-child(8)) .today-num {
+    width: 17px;
+    height: 17px;
+  }
+  .week-toolbar {
+    gap: 4px;
+  }
+  .week-toolbar button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .week-header .row {
+    gap: 2px;
+  }
+  .week-header .week-range {
+    font-size: 14px;
+    margin-inline: 2px;
+  }
+  .week-header button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+}
 @media (max-width: 370px) {
-  .daily-actions svg,
+  .week-header .mobile-actions span {
+    display: none;
+  }
+  .week-header,
+  .week-toolbar {
+    margin-inline: -6px;
+  }
+  .today-head .mobile-actions {
+    gap: 4px;
+  }
+  .today-head .mobile-actions button {
+    padding: 6px;
+    min-width: 38px;
+  }
+  .today-head h1 {
+    font-size: 19px;
+  }
+  .today-head h1 span {
+    font-size: 14px;
+  }
+  .agenda-head .segments button {
+    padding: 6px 9px;
+  }
+  .agenda-name {
+    gap: 4px;
+  }
+  .agenda-head h2 {
+    font-size: 17px;
+  }
+  .focus-card .focus-heading {
+    gap: 4px;
+  }
+  .focus-card .focus-title {
+    font-size: 16px;
+  }
+  .agenda-head .segments svg,
   .agenda-row .record svg,
   .timer-controls .segments svg {
     display: none;

@@ -44,3 +44,9 @@ export function shiftThreeDayView(first: string, direction: number) {
     return first === last || candidate <= last ? candidate : last;
   return first === start || candidate >= start ? candidate : start;
 }
+
+// The grid displays six hours. Leave more space ahead on today's screen.
+export function timetableStart(nowMin: number, single: boolean) {
+  const pastHours = single ? 1 : 2;
+  return Math.min(18, Math.max(0, Math.floor(nowMin / 60) - pastHours)) * 60;
+}

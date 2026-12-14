@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -14,7 +14,7 @@ import {
 import { Repeat2, Check } from "lucide-react";
 import { type Block, makeBlock } from "@/lib/model";
 import { range, moveBlock, saveBlock } from "@/lib/calendar";
-import { clock, minute, today, label } from "@/lib/time";
+import { clock, minute, today, label, timetableStart } from "@/lib/time";
 import { useUI } from "@/lib/ui";
 import { weeklyProgress, placementLength } from "@/lib/goals";
 import { usePlanner } from "./Provider";
@@ -175,12 +175,14 @@ function Tile({
 export function TimetableGrid({
   dates,
   single = false,
+  jumpToNow = 0,
   now,
   swipe,
   selectedDate,
 }: {
   dates: string[];
   single?: boolean;
+  jumpToNow?: number;
   now: Date;
   selectedDate?: string;
   swipe?: (dir: number) => void;
@@ -241,19 +243,45 @@ export function TimetableGrid({
   };
   const unit = height / 360;
   const key = dates.join(",");
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const obs = new ResizeObserver(() => setHeight(el.clientHeight));
+    const measure = () => {
+      if (el.clientHeight > 0) setHeight(el.clientHeight);
+    };
+    measure();
+    const obs = new ResizeObserver(measure);
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
-  useEffect(() => {
-    if (scroller.current)
-      scroller.current.scrollTop =
-        Math.min(1080, Math.max(0, Math.floor((minute(now) - 120) / 60) * 60)) *
-        unit;
-  }, [single, unit, key]);
+  // Follow the clock only while the grid is still where we placed it.
+  const nowMin = minute(now);
+  const viewport = useRef<{
+    key: string;
+    unit: number;
+    jump: number;
+    anchor: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const last = viewport.current;
+    let anchor = last?.anchor ?? 0;
+    if (
+      !last ||
+      key !== last.key ||
+      jumpToNow !== last.jump ||
+      (single &&
+        nowMin >= anchor + 5 * 60 &&
+        Math.abs(el.scrollTop - anchor * last.unit) <= 1)
+    ) {
+      anchor = timetableStart(nowMin, single);
+      el.scrollTop = anchor * unit;
+    } else if (last.unit !== unit) {
+      el.scrollTop = (el.scrollTop / last.unit) * unit;
+    }
+    viewport.current = { key, unit, jump: jumpToNow, anchor };
+  }, [key, unit, jumpToNow, nowMin, single]);
   const sensors = useSensors(
       useSensor(PointerSensor, { activationConstraint: { distance: 7 } }),
     ),
@@ -473,8 +501,8 @@ export function TimetableGrid({
                         current={
                           b.date === today(now) &&
                           b.status === "scheduled" &&
-                          b.start_min <= minute(now) &&
-                          minute(now) < b.end_min
+                          b.start_min <= nowMin &&
+                          nowMin < b.end_min
                         }
                         onResize={resize}
                         settling={settlingId === b.id}
@@ -497,7 +525,7 @@ export function TimetableGrid({
                 );
               })}
               {dates.includes(today(now)) && (
-                <div className="nowline" style={{ top: minute(now) * unit }} />
+                <div className="nowline" style={{ top: nowMin * unit }} />
               )}
             </div>
           </div>

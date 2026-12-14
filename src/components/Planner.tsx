@@ -1,9 +1,12 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   Sun,
+  Sparkles,
+  X,
+  LocateFixed,
   CalendarDays,
   SquareCheck,
   Settings as Gear,
@@ -320,6 +323,11 @@ function Agenda({ rows, now }: { rows: Block[]; now: Date }) {
 }
 
 export function Planner() {
+  const quickToggle = useRef<HTMLButtonElement>(null);
+  const closeQuick = () => {
+    setQuickOpen(false);
+    quickToggle.current?.focus({ preventScroll: true });
+  };
   const push = usePushDevice();
   const path = usePathname(),
     { data } = usePlanner(),
@@ -331,6 +339,8 @@ export function Planner() {
     [sevenDays, setSevenDays] = useState(false),
     [mobile, setMobile] = useState(false),
     [showPool, setShowPool] = useState(false),
+    [quickOpen, setQuickOpen] = useState(false),
+    [jumpToNow, setJumpToNow] = useState(0),
     [view, setView] = useState<"list" | "grid" | null>(null),
     [showGoals, setShowGoals] = useState(false);
   useEffect(() => {
@@ -341,6 +351,7 @@ export function Planner() {
     return () => mq.removeEventListener("change", update);
   }, []);
   useEffect(() => {
+    setQuickOpen(false);
     const last = useUI.getState().modal;
     if (!(last?.kind === "complete" && path === "/timer/" + last.block.id))
       open(null);
@@ -400,9 +411,23 @@ export function Planner() {
         ? shiftThreeDayView(first, dir)
         : plus(anchor, dir * 7),
     );
-  const focusCard = <FocusCard b={current} now={now} next={next} />;
+  const focusCard = (
+    <FocusCard b={current} now={now} next={next} compact={mobile} />
+  );
   const mobileActions = (
     <div className="row mobile-only mobile-actions">
+      {path === "/today" && (
+        <button
+          ref={quickToggle}
+          className="quick-toggle"
+          aria-label={quickOpen ? "문장 입력 닫기" : "문장으로 일정 추가"}
+          title={quickOpen ? "문장 입력 닫기" : "문장으로 일정 추가"}
+          aria-expanded={quickOpen}
+          onClick={() => setQuickOpen((v) => !v)}
+        >
+          {quickOpen ? <X size={19} /> : <Sparkles size={19} />}
+        </button>
+      )}
       <button
         aria-label="돌발 상황"
         className="amber"
@@ -416,7 +441,7 @@ export function Planner() {
         onClick={add}
       >
         <Plus size={19} />
-        {tasks ? "할 일" : "일정"}
+        <span>{tasks ? "할 일" : "일정"}</span>
       </button>
     </div>
   );
@@ -479,7 +504,17 @@ export function Planner() {
           </button>
         </aside>
       )}
-      <main className={timer ? "timer-page" : "workspace"}>
+      <main
+        className={
+          timer
+            ? "timer-page"
+            : path === "/today"
+              ? "workspace today-page"
+              : week
+                ? "workspace week-page"
+                : "workspace"
+        }
+      >
         {timer ? (
           previous && timerId === previous.id ? (
             <PastTimer block={previous} page />
@@ -497,51 +532,37 @@ export function Planner() {
           )
         ) : week ? (
           <>
-            <div className="row between mobile-only mobile-heading">
-              <h1>주간</h1>
-              {mobileActions}
-            </div>
             <header className="week-header">
-              <div>
-                <div className="row">
-                  <button
-                    className="icon"
-                    aria-label="이전 기간"
-                    onClick={() => weekMove(-1)}
-                  >
-                    <ChevronLeft />
-                  </button>
-                  <button
-                    className="icon"
-                    aria-label="다음 기간"
-                    onClick={() => weekMove(1)}
-                  >
-                    <ChevronRight />
-                  </button>
-                  <b>
-                    {label(showGoals ? weekStart : first, "M월 d일")} –{" "}
-                    {label(
-                      showGoals ? plus(weekStart, 6) : dates[count - 1],
-                      "M월 d일",
-                    )}
-                  </b>
-                  <button onClick={() => setAnchor(day)}>이번 주</button>
-                </div>
+              <div className="row">
+                <button
+                  className="icon"
+                  aria-label="이전 기간"
+                  onClick={() => weekMove(-1)}
+                >
+                  <ChevronLeft />
+                </button>
+                <button
+                  className="icon"
+                  aria-label="다음 기간"
+                  onClick={() => weekMove(1)}
+                >
+                  <ChevronRight />
+                </button>
+                <h1 className="week-range">
+                  <span className="sr-only">주간 </span>
+                  {label(
+                    showGoals ? weekStart : first,
+                    mobile ? "M/d" : "M월 d일",
+                  )}{" "}
+                  –{" "}
+                  {label(
+                    showGoals ? plus(weekStart, 6) : dates[count - 1],
+                    mobile ? "M/d" : "M월 d일",
+                  )}
+                </h1>
+                <button onClick={() => setAnchor(day)}>이번 주</button>
               </div>
-              {!showGoals && (
-                <div className="segments mobile-only">
-                  {[3, 7].map((n) => (
-                    <button
-                      aria-pressed={n === count}
-                      className={n === count ? "primary" : ""}
-                      key={n}
-                      onClick={() => setSevenDays(n === 7)}
-                    >
-                      {n}일
-                    </button>
-                  ))}
-                </div>
-              )}
+              {mobileActions}
               <div className="week-actions desktop-only">
                 <button className="primary" onClick={add}>
                   <Plus /> 일정 추가
@@ -565,6 +586,20 @@ export function Planner() {
                   시간 목표
                 </button>
               </div>
+              {!showGoals && (
+                <div className="segments mobile-only">
+                  {[3, 7].map((n) => (
+                    <button
+                      aria-pressed={n === count}
+                      className={n === count ? "primary" : ""}
+                      key={n}
+                      onClick={() => setSevenDays(n === 7)}
+                    >
+                      {n}일
+                    </button>
+                  ))}
+                </div>
+              )}
               {!showGoals && weekStart >= monday(day) && (
                 <button
                   className="pool-toggle"
@@ -658,21 +693,37 @@ export function Planner() {
         ) : tasks ? (
           <Tasks now={now} actions={mobileActions} />
         ) : (
-          <>
-            <header className="today-head mobile-only">
-              <div>
-                <h1>오늘</h1>
-                {label(day)}
-              </div>
-              {mobileActions}
-            </header>
-            <div className="today-layout">
+          <div className="today-layout">
+            <div className="today-overview">
+              <header className="today-head mobile-only">
+                <h1>
+                  {label(day, "M월 d일")} <span>{label(day, "(EEE)")}</span>
+                </h1>
+                {mobileActions}
+              </header>
+              {(!mobile || quickOpen) && (
+                <Quick onClose={mobile ? closeQuick : undefined} />
+              )}
               {mobile && focusCard}
-              {mobile && reminder}
-              <Quick />
               <section className="timeline card">
                 <div className="row between agenda-head">
-                  <h2>{mobile ? "오늘 일정" : label(day)}</h2>
+                  <div className="row agenda-name">
+                    <h2>{mobile ? "오늘 일정" : label(day)}</h2>
+                    {mobile && (
+                      <button
+                        className="text-btn jump-now"
+                        aria-label={"현재 시각으로 이동, " + clock(min)}
+                        title="현재 시각으로 이동"
+                        onClick={() => {
+                          setView("grid");
+                          setJumpToNow((n) => n + 1);
+                        }}
+                      >
+                        <LocateFixed size={15} />
+                        {clock(min)}
+                      </button>
+                    )}
+                  </div>
                   <div className="segments">
                     <button
                       aria-pressed={!list}
@@ -709,16 +760,21 @@ export function Planner() {
                 {list ? (
                   <Agenda rows={rows} now={now} />
                 ) : (
-                  <TimetableGrid dates={[day]} single now={now} />
+                  <TimetableGrid
+                    dates={[day]}
+                    single
+                    now={now}
+                    jumpToNow={jumpToNow}
+                  />
                 )}
               </section>
-              <div className="right-rail">
-                {!mobile && focusCard}
-                {!mobile && reminder}
-                <Goals now={now} compact />
-              </div>
             </div>
-          </>
+            <div className="right-rail">
+              {!mobile && focusCard}
+              {reminder}
+              <Goals now={now} compact />
+            </div>
+          </div>
         )}
       </main>
       {modal?.kind === "goal" && <GoalEditor item={modal.item} />}
@@ -741,7 +797,7 @@ export function Planner() {
           href={"/timer/" + active.id}
         >
           <span className="mini-bar-dot" aria-hidden="true" />
-          {active.title} ·{" "}
+          <span className="mini-title">{active.title}</span> ·{" "}
           {previous
             ? label(active.date, "M/d") + " 종료 시각 확인"
             : miniBarStatus(active, now)}{" "}

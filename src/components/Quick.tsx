@@ -1,10 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, Sparkles } from "lucide-react";
 import { clock, today, minute } from "@/lib/time";
 import { parseSchedule, scheduleOutput } from "@/lib/ai/rules";
 import { useUI } from "@/lib/ui";
-export function Quick() {
+export function Quick({ onClose }: { onClose?: () => void }) {
+  const form = useRef<HTMLFormElement>(null);
   const [text, setText] = useState(""),
     [busy, setBusy] = useState(false),
     open = useUI((s) => s.open),
@@ -38,6 +39,7 @@ export function Quick() {
     } finally {
       setBusy(false);
     }
+    if (!form.current) return;
     open({
       kind: "add",
       weekly: b.date !== today(),
@@ -47,10 +49,15 @@ export function Quick() {
       length: b.durationMin,
     });
     setText("");
+    onClose?.();
   }
   return (
     <form
+      ref={form}
       className="quick"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) onClose?.();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy) void submit();
@@ -59,6 +66,7 @@ export function Quick() {
       <Sparkles />
       <input
         aria-label="자연어 일정"
+        autoFocus={!!onClose}
         placeholder="예) 내일 오후 3시 치과 40분"
         enterKeyHint="go"
         readOnly={busy}

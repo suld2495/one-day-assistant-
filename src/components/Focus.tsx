@@ -202,7 +202,9 @@ export function FocusCard({
   b,
   next,
   now,
+  compact = false,
 }: {
+  compact?: boolean;
   b?: Block;
   next?: Block;
   now: Date;
@@ -247,79 +249,114 @@ export function FocusCard({
       aria-label={row.title + " 상세"}
       onClick={() => open({ kind: "detail", block: row })}
     >
-      {row.title}
+      <span>{row.title}</span>
       <ChevronRight size={18} />
     </button>
   );
+  const status = running
+    ? b?.paused_at
+      ? "휴식 중"
+      : "진행 중"
+    : b
+      ? "현재 일정"
+      : next
+        ? "다음 일정"
+        : "여유 시간";
+  const endTime =
+    live && b?.end_min !== 1440
+      ? recordTime(new Date(live.end).toISOString())
+      : b
+        ? clock(b.end_min)
+        : "";
+  const badge = <span className="pill">{status}</span>;
+  const upcoming = next && (
+    <>
+      다음 {clock(next.start_min)} {next.title}
+    </>
+  );
+  const available =
+    gap > 0
+      ? clock(data.settings.active_end_min) +
+        "까지 " +
+        duration(gap) +
+        " 쓸 수 있어요."
+      : "오늘 활동 시간이 끝났어요.";
   return (
     <section className="card focus-card">
-      <div className="row between">
-        <span className="pill">
-          {running
-            ? b?.paused_at
-              ? "휴식 중"
-              : "진행 중"
-            : b
-              ? "현재 일정"
-              : "여유 시간"}
-        </span>
-        <strong className="now-clock">
-          <Clock3 size={15} />
-          {clock(min)}
-        </strong>
-      </div>
-      {b ? (
+      {!compact && (
+        <div className="row between">
+          {badge}
+          <strong className="now-clock">
+            <Clock3 size={15} />
+            {clock(min)}
+          </strong>
+        </div>
+      )}
+      {focus ? (
         <>
-          <div className="row between">
-            {title(b)}
-            <b className={left < 0 ? "warning" : "left-time"}>
-              {duration(Math.abs(left))} {left < 0 ? "초과" : "남음"}
-            </b>
+          <div className="row between focus-heading">
+            {compact && badge}
+            {title(focus)}
+            {b ? (
+              <b className={left < 0 ? "warning" : "left-time"}>
+                {duration(Math.abs(left))} {left < 0 ? "초과" : "남음"}
+              </b>
+            ) : (
+              <b className="left-time">{duration(gap)} 후</b>
+            )}
           </div>
-          <p>
-            {clock(b.start_min)} –{" "}
-            {live && b.end_min !== 1440
-              ? recordTime(new Date(live.end).toISOString())
-              : clock(b.end_min)}{" "}
-            종료 예정
-            {running
-              ? " · 실제 " + duration(Math.floor(live!.elapsed / 60000))
-              : ""}
-          </p>
-          {next ? (
-            <div className="next-line">
-              다음 {clock(next.start_min)} {next.title} ·{" "}
-              {gap > 0
-                ? duration(gap) + " 여유"
-                : gap === 0
-                  ? "바로 시작"
-                  : duration(-gap) + " 겹침"}
-            </div>
+          {b ? (
+            <>
+              <p className="focus-info">
+                {compact ? (
+                  left < 0 ? (
+                    "종료 예정 " + endTime
+                  ) : (
+                    endTime + " 종료"
+                  )
+                ) : (
+                  <>
+                    {clock(b.start_min)} – {endTime} 종료 예정
+                  </>
+                )}
+                {live &&
+                  " · 실제 " + duration(Math.floor(live.elapsed / 60000))}
+                {compact && next && (
+                  <span className="compact-next">
+                    {" "}
+                    · {upcoming}
+                    {gap < 0 && " (" + duration(-gap) + " 겹침)"}
+                  </span>
+                )}
+              </p>
+              {!compact && (
+                <div className="next-line">
+                  {next ? (
+                    <>
+                      {upcoming} ·{" "}
+                      {gap > 0
+                        ? duration(gap) + " 여유"
+                        : gap === 0
+                          ? "바로 시작"
+                          : duration(-gap) + " 겹침"}
+                    </>
+                  ) : (
+                    "오늘의 마지막 일정"
+                  )}
+                </div>
+              )}
+            </>
           ) : (
-            <div className="next-line">오늘의 마지막 일정</div>
+            <p>
+              {!compact && "다음 일정 "}
+              {clock(focus.start_min)} – {clock(focus.end_min)}
+            </p>
           )}
-        </>
-      ) : next ? (
-        <>
-          <div className="row between">
-            {title(next)}
-            <b className="left-time">{duration(gap)} 후</b>
-          </div>
-          <p>
-            다음 일정 {clock(next.start_min)} – {clock(next.end_min)}
-          </p>
         </>
       ) : (
         <>
           <h2>오늘 남은 일정이 없어요</h2>
-          <p>
-            {gap > 0
-              ? clock(data.settings.active_end_min) +
-                "까지 " +
-                duration(gap) +
-                " 쓸 수 있어요."
-              : "오늘 활동 시간이 끝났어요."}
-          </p>
+          <p>{available}</p>
         </>
       )}
       {focus && (
