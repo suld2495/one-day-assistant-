@@ -114,7 +114,9 @@ function Tile({
     >
       <button
         {...(canDrag ? attributes : undefined)}
-        {...listeners}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse") listeners?.onPointerDown?.(e);
+        }}
         className="tile-body"
         aria-label={
           b.title + " " + clock(b.start_min) + " – " + clock(end) + " 상세"
@@ -133,7 +135,13 @@ function Tile({
           className="resize"
           aria-label={b.title + " 소요시간 조절"}
           onPointerDown={(e) => {
-            if (e.button !== 0 || !e.isPrimary || !canDrag || isDragging)
+            if (
+              e.pointerType !== "mouse" ||
+              e.button !== 0 ||
+              !e.isPrimary ||
+              !canDrag ||
+              isDragging
+            )
               return;
             resizeGesture.current = {
               pointerId: e.pointerId,

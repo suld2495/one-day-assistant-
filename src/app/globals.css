@@ -451,7 +451,7 @@ legend {
   height: 100%;
   overflow: hidden;
   text-align: left;
-  touch-action: none;
+  touch-action: pan-y;
   color: #283247;
 }
 .tile-body b {
@@ -499,9 +499,14 @@ legend {
   left: 10%;
   width: 80%;
   cursor: ns-resize;
-  touch-action: none;
+  touch-action: pan-y;
   opacity: 0;
   padding: 0;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .resize {
+    display: none;
+  }
 }
 .tile.resizing {
   z-index: 4;
