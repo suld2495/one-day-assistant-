@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { makeBlock, seed } from "./model";
+import { defaultFocusPreferences } from "./focus";
 import { dueReminders } from "./reminders";
 import { stamp } from "./time";
 const day = "2026-12-12",
@@ -63,4 +64,40 @@ it("하루 정리는 켜진 날의 설정 시각에만 표시한다", () => {
     dueReminders([], { ...settings, notify_evening_enabled: false }, at(1320)),
   ).toHaveLength(0);
   expect(dueReminders([], settings, at(1321))).toHaveLength(0);
+});
+it("휴식 종료는 트리거로 노출되고 자유 휴식·재개 후에는 뜨지 않는다", () => {
+  const pausedAt = at(720).toISOString();
+  const row = {
+    ...b,
+    end_min: 780,
+    status: "in_progress" as const,
+    actual_start_at: at(700).toISOString(),
+    paused_at: pausedAt,
+  };
+  const prefs = new Map([
+    [
+      b.id,
+      {
+        ...defaultFocusPreferences(row),
+        breakStartedAt: pausedAt,
+        breakMinutes: 10,
+      },
+    ],
+  ]);
+  expect(dueReminders([row], settings, at(729), prefs)).toEqual([]);
+  const due = dueReminders([row], settings, at(730), prefs);
+  expect(due.map((r) => r.kind)).toEqual(["break-end"]);
+  // A periodic checker still sees the same key a few minutes later.
+  expect(dueReminders([row], settings, at(734), prefs)).toEqual(due);
+  expect(dueReminders([row], settings, at(735), prefs)).toEqual([]);
+  // Without focus preferences, or with a free break, there is no trigger.
+  expect(dueReminders([row], settings, at(730))).toEqual([]);
+  const free = new Map([
+    [b.id, { ...defaultFocusPreferences(row), breakStartedAt: pausedAt }],
+  ]);
+  expect(dueReminders([row], settings, at(730), free)).toEqual([]);
+  // Resuming clears paused_at, so the trigger no longer fires.
+  expect(
+    dueReminders([{ ...row, paused_at: null }], settings, at(730), prefs),
+  ).toEqual([]);
 });
