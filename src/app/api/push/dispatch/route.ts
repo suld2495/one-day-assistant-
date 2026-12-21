@@ -7,6 +7,7 @@ type Job = {
   id: string;
   user_id: string;
   lease_token: string;
+  job_type: string;
   title: string;
   body: string;
   target_url: string;
@@ -37,11 +38,14 @@ export async function POST(req: Request) {
         const subs = await db
           .from("push_subscriptions")
           .select("id,endpoint,auth,p256dh")
-          .eq("user_id", j.user_id);
+          .eq("user_id", j.user_id)
+          .order("created_at", { ascending: false });
         if (subs.error) throw subs.error;
         const delivered = new Set(j.delivered);
         let retry = false;
-        for (const s of subs.data) {
+        for (const s of j.job_type === "progress_once"
+          ? subs.data.slice(0, 1)
+          : subs.data) {
           if (delivered.has(s.id) || !pushEndpoint(s.endpoint)) continue;
           const live = await db
             .from("notification_jobs")

@@ -151,6 +151,7 @@ export function activeBlock(
     throw Error("진행 중인 타이머를 먼저 완료해 주세요.");
   const active: Block = {
     ...b,
+    check_ins: undefined,
     status: "in_progress",
     actual_start_at: startIso,
     actual_end_at: null,
@@ -202,6 +203,7 @@ export function planRestWait(d: Data, id: string, date: string, start: number) {
   if (!b) throw Error("다음 일정을 찾을 수 없어요.");
   saveBlock(d, {
     ...b,
+    check_ins: undefined,
     status: "scheduled",
     actual_start_at: null,
     paused_at: null,
@@ -266,6 +268,7 @@ export function cancelWaiting(d: Data, id: string, nowMs: number) {
   if (b && isRestWaiting(b, nowMs))
     saveBlock(d, {
       ...b,
+      check_ins: undefined,
       status: "scheduled",
       actual_start_at: null,
       paused_at: null,
@@ -316,6 +319,7 @@ function adjustTaskProgress(d: Data, b: Block, minutes: number) {
   const task = d.weekly_tasks.find((t) => t.id === b.weekly_task_id);
   if (!task || task.activity_goal || minutes === 0) return;
   task.completed_min = Math.max(0, task.completed_min + minutes);
+  if (task.details) return;
   if (task.completed_min >= task.estimated_min) task.status = "done";
   else if (minutes < 0 && task.status === "done") task.status = "open";
 }
@@ -355,6 +359,7 @@ export function unmarkBlockDone(d: Data, b: Block) {
   adjustTaskProgress(d, current, -blockFocusMinutes(current));
   saveBlock(d, {
     ...current,
+    check_ins: undefined,
     status: "scheduled",
     actual_start_at: null,
     actual_end_at: null,

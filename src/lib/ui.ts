@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { type Block, type Favorite, type Rule, type Task } from "./model";
 export type Modal =
+  | { kind: "compose"; date: string; start?: number; length?: number }
   | {
       kind: "add";
       date: string;

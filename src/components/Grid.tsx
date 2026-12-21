@@ -1,4 +1,5 @@
 "use client";
+import { taskDragProps } from "@/lib/grid-gesture";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import {
   DndContext,
@@ -11,13 +12,24 @@ import {
   type Modifier,
   type DropAnimation,
 } from "@dnd-kit/core";
-import { Repeat2, Check } from "lucide-react";
-import { type Block, makeBlock } from "@/lib/model";
+import { Repeat2, Check, Play } from "lucide-react";
+import { type Block, type Task, makeBlock } from "@/lib/model";
 import { range, moveBlock, saveBlock } from "@/lib/calendar";
 import { clock, minute, today, label, timetableStart } from "@/lib/time";
 import { useUI } from "@/lib/ui";
 import { weeklyProgress, placementLength } from "@/lib/goals";
+import { useGridTouch } from "./useGridTouch";
+import { useScheduleChange } from "./useScheduleChange";
 import { usePlanner } from "./Provider";
+import { dayLanes, daySlot, type DayPoint, type Lane } from "@/lib/day-layout";
+function laneStyle(lane?: Lane) {
+  if (!lane || lane.count <= 1) return;
+  return {
+    left: "calc(" + (lane.index * 100) / lane.count + "% + 4px)",
+    right:
+      "calc(" + ((lane.count - lane.index - 1) * 100) / lane.count + "% + 3px)",
+  };
+}
 function BlockLabel({ b }: { b: Block }) {
   return (
     <>
@@ -26,25 +38,35 @@ function BlockLabel({ b }: { b: Block }) {
         {b.recurring_rule_id && <Repeat2 size={12} />}
       </b>
       <small>
-        {clock(b.start_min)}–{clock(b.end_min)}
+        {b.capture?.stopwatch
+          ? "스톱워치"
+          : clock(b.start_min) + "–" + clock(b.end_min)}
       </small>
     </>
   );
 }
 function Tile({
+  mobile,
   b,
   unit,
   current,
   onResize,
   settling,
   nextStart,
+  lane,
+  onStart,
+  onOpen,
 }: {
+  mobile: boolean;
   b: Block;
   unit: number;
   current: boolean;
   onResize: (b: Block, end: number) => Promise<boolean>;
   settling: boolean;
   nextStart: number;
+  lane?: Lane;
+  onStart?: (b: Block) => void;
+  onOpen?: (b: Block) => void;
 }) {
   const [previewEnd, setPreviewEnd] = useState<number | null>(null);
   const resizeGesture = useRef<{
@@ -52,7 +74,8 @@ function Tile({
     startY: number;
     moved: boolean;
   } | null>(null);
-  const canDrag = !settling && previewEnd === null && b.status === "scheduled";
+  const editable = !mobile && b.status === "scheduled";
+  const canDrag = editable && !settling && previewEnd === null;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
       id: b.id,
       data: b,
@@ -60,6 +83,13 @@ function Tile({
     }),
     open = useUI((s) => s.open);
   const end = previewEnd ?? b.end_min;
+  const playable =
+    onStart &&
+    b.status === "scheduled" &&
+    b.block_type === "task" &&
+    (end - b.start_min) * unit >= 33 &&
+    (lane?.count ?? 1) <= 2;
+  const show = () => (onOpen ? onOpen(b) : open({ kind: "detail", block: b }));
 
   function relativeY(event: PointerEvent<HTMLButtonElement>) {
     return (
@@ -91,6 +121,9 @@ function Tile({
       ref={setNodeRef}
       className={[
         "tile",
+        playable ? "has-play" : "",
+        lane && lane.count > 1 ? "shared-tile" : "",
+        (end - b.start_min) * unit >= 50 ? "tall-tile" : "",
         (end - b.start_min) * unit < 25 ? "short-tile" : "",
         (end - b.start_min) * unit < 19 && (nextStart - b.start_min) * unit < 21
           ? "thin-tile"
@@ -102,6 +135,7 @@ function Tile({
         previewEnd !== null ? "resizing" : "",
       ].join(" ")}
       style={{
+        ...laneStyle(lane),
         top: b.start_min * unit,
         height: Math.max(
           4,
@@ -114,34 +148,35 @@ function Tile({
     >
       <button
         {...(canDrag ? attributes : undefined)}
-        onPointerDown={(e) => {
-          if (e.pointerType === "mouse") listeners?.onPointerDown?.(e);
-        }}
+        {...(canDrag ? listeners : undefined)}
         className="tile-body"
         aria-label={
           b.title + " " + clock(b.start_min) + " – " + clock(end) + " 상세"
         }
-        onClick={() => open({ kind: "detail", block: b })}
+        onClick={show}
       >
         <BlockLabel b={previewEnd === null ? b : { ...b, end_min: end }} />
       </button>
+      {playable && (
+        <button
+          className="hf-tile-play"
+          aria-label={b.title + " 시작"}
+          onClick={() => onStart(b)}
+        >
+          <Play size={14} fill="currentColor" />
+        </button>
+      )}
       {previewEnd !== null && (
         <small className="resize-preview" aria-hidden="true">
           {clock(end)}
         </small>
       )}
-      {b.status === "scheduled" && (
+      {editable && (
         <button
           className="resize"
           aria-label={b.title + " 소요시간 조절"}
           onPointerDown={(e) => {
-            if (
-              e.pointerType !== "mouse" ||
-              e.button !== 0 ||
-              !e.isPrimary ||
-              !canDrag ||
-              isDragging
-            )
+            if (e.button !== 0 || !e.isPrimary || !canDrag || isDragging)
               return;
             resizeGesture.current = {
               pointerId: e.pointerId,
@@ -163,7 +198,7 @@ function Tile({
             if (gesture?.pointerId !== e.pointerId) return;
             resizeGesture.current = null;
             const nextEnd = resizeEnd(e, gesture);
-            if (nextEnd === null) open({ kind: "detail", block: b });
+            if (nextEnd === null) show();
             else if (nextEnd !== b.end_min) {
               setPreviewEnd(nextEnd);
               await onResize(b, nextEnd);
@@ -181,21 +216,33 @@ function Tile({
   );
 }
 export function TimetableGrid({
+  mobile,
   dates,
   single = false,
   jumpToNow = 0,
   now,
   swipe,
   selectedDate,
+  points = [],
+  onPoint,
+  onPlace,
+  onStart,
+  onOpen,
 }: {
+  mobile: boolean;
   dates: string[];
   single?: boolean;
   jumpToNow?: number;
   now: Date;
   selectedDate?: string;
+  points?: DayPoint[];
+  onPoint?: (t: Task) => void;
+  onPlace?: (taskId: string, start: number) => void;
+  onStart?: (b: Block) => void;
+  onOpen?: (b: Block) => void;
   swipe?: (dir: number) => void;
 }) {
-  const { data, change } = usePlanner(),
+  const { data } = usePlanner(),
     open = useUI((s) => s.open),
     scroller = useRef<HTMLDivElement>(null),
     cols = useRef<HTMLDivElement>(null),
@@ -214,6 +261,13 @@ export function TimetableGrid({
     scrollTop: number;
     commit: () => Promise<boolean>;
   } | null>(null);
+  // Cancel any pending desktop gesture when crossing the layout breakpoint.
+  useLayoutEffect(() => {
+    gesture.current = null;
+    drop.current = null;
+    setDragging(null);
+    setSettlingId(null);
+  }, [mobile]);
   const animateDrop: DropAnimation = async ({
     active,
     dragOverlay,
@@ -240,7 +294,7 @@ export function TimetableGrid({
       },
     );
     await animation.finished.catch(() => {});
-    await destination?.commit();
+    if (drop.current === destination) await destination?.commit();
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => resolve()),
     );
@@ -249,7 +303,10 @@ export function TimetableGrid({
       setSettlingId(null);
     }
   };
-  const unit = height / 360;
+  const visibleHours = single
+    ? Math.max(5, Math.min(10, Math.round(height / 60)))
+    : 6;
+  const unit = height / (visibleHours * 60);
   const key = dates.join(",");
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -269,6 +326,8 @@ export function TimetableGrid({
     unit: number;
     jump: number;
     anchor: number;
+    hours: number;
+    following: boolean;
   } | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -280,31 +339,44 @@ export function TimetableGrid({
       key !== last.key ||
       jumpToNow !== last.jump ||
       (single &&
-        nowMin >= anchor + 5 * 60 &&
-        Math.abs(el.scrollTop - anchor * last.unit) <= 1)
+        (last.unit !== unit ||
+          last.hours !== visibleHours ||
+          nowMin >= anchor + (visibleHours - 1) * 60) &&
+        last.following)
     ) {
-      anchor = timetableStart(nowMin, single);
+      anchor = timetableStart(nowMin, single, visibleHours);
       el.scrollTop = anchor * unit;
     } else if (last.unit !== unit) {
       el.scrollTop = (el.scrollTop / last.unit) * unit;
     }
-    viewport.current = { key, unit, jump: jumpToNow, anchor };
-  }, [key, unit, jumpToNow, nowMin, single]);
+    viewport.current = {
+      key,
+      unit,
+      jump: jumpToNow,
+      anchor,
+      hours: visibleHours,
+      following: Math.abs(el.scrollTop - anchor * unit) < 2,
+    };
+  }, [key, unit, jumpToNow, nowMin, single, visibleHours]);
   const sensors = useSensors(
       useSensor(PointerSensor, { activationConstraint: { distance: 7 } }),
     ),
     rows = range(data, dates[0], dates[dates.length - 1]);
+  const commit = useScheduleChange();
   const resize = (b: Block, end: number) =>
-    change((d) => {
-      const current = range(d, b.date).find((row) => row.id === b.id);
-      if (
-        current?.status !== "scheduled" ||
-        current.start_min !== b.start_min ||
-        current.end_min !== b.end_min
-      )
-        throw Error("일정 시간이 변경됐어요. 다시 조절해 주세요.");
-      moveBlock(d, current, b.date, b.start_min, end - b.start_min);
-    });
+    commit(
+      (d) => {
+        const current = range(d, b.date).find((row) => row.id === b.id);
+        if (
+          current?.status !== "scheduled" ||
+          current.start_min !== b.start_min ||
+          current.end_min !== b.end_min
+        )
+          throw Error("일정 시간이 변경됐어요. 다시 조절해 주세요.");
+        moveBlock(d, current, b.date, b.start_min, end - b.start_min);
+      },
+      clock(end) + " 종료로 변경했어요",
+    );
   const keepVisible: Modifier = ({ transform, draggingNodeRect }) => {
     if (!draggingNodeRect || !cols.current || !scroller.current)
       return transform;
@@ -326,7 +398,7 @@ export function TimetableGrid({
   const drag = (e: DragEndEvent) => {
     setDragging(null);
     const b = e.active.data.current as Block;
-    if (!b || !cols.current) return;
+    if (mobile || !b || !cols.current) return;
     const i = dates.indexOf(b.date),
       length = b.end_min - b.start_min;
     const j = Math.max(
@@ -350,10 +422,84 @@ export function TimetableGrid({
       x: column.left + (initial ? initial.left - sourceColumn.left : 4),
       y: column.top + start * unit,
       scrollTop: scroller.current?.scrollTop ?? 0,
-      commit: () => change((d) => moveBlock(d, b, dates[j], start)),
+      commit: async () => {
+        if (dates[j] === b.date && start === b.start_min) return true;
+        return commit(
+          (d) => {
+            const current = range(d, b.date).find((row) => row.id === b.id);
+            if (
+              current?.status !== "scheduled" ||
+              current.start_min !== b.start_min ||
+              current.end_min !== b.end_min
+            )
+              throw Error("일정이 변경됐어요. 다시 이동해 주세요.");
+            moveBlock(d, current, dates[j], start);
+          },
+          clock(start) + "로 옮겼어요",
+        );
+      },
     };
     setSettlingId(b.id);
   };
+  function place(id: string, date: string, start: number) {
+    if (mobile) return;
+    if (onPlace) {
+      onPlace(id, start);
+      return;
+    }
+    void commit(
+      (d) => {
+        const t = weeklyProgress(d, date, new Date()).find(
+          (t) => t.id === id && t.status === "open",
+        );
+        if (!t) return;
+        const n = placementLength(t);
+        if (
+          !n ||
+          start + n > 1440 ||
+          date < today() ||
+          (date === today() && start < minute()) ||
+          range(d, date).some(
+            (b) => b.start_min < start + n && b.end_min > start,
+          )
+        )
+          throw Error("해당 시간에 배치할 수 없어요.");
+        const linked = d.weekly_tasks.find((x) => x.id === t.id);
+        if (
+          linked?.details &&
+          !linked.details.repeat &&
+          !linked.activity_goal
+        ) {
+          linked.details.planned = date;
+          linked.details.at = start;
+        }
+        saveBlock(d, {
+          ...(linked?.details && !linked.activity_goal
+            ? {
+                capture: {
+                  tag: linked.details.tag,
+                  occurrence: date,
+                },
+              }
+            : {}),
+          ...makeBlock(t.title, date, start, n, t.color),
+          weekly_task_id: t.id,
+        });
+      },
+      clock(start) + "에 배치했어요",
+    );
+  }
+  const preview = useGridTouch({
+    mobile,
+    scroller,
+    columns: cols,
+    dates,
+    unit,
+    place,
+    cancelTap: () => {
+      gesture.current = null;
+    },
+  });
   const point = (e: PointerEvent<HTMLDivElement>) =>
     Math.max(
       0,
@@ -377,9 +523,31 @@ export function TimetableGrid({
           </div>
         ))}
       </div>
-      <div className="gridscroll" ref={scroller}>
+      <div
+        className="gridscroll"
+        ref={scroller}
+        onScroll={
+          single
+            ? (event) => {
+                const state = viewport.current;
+                if (
+                  state &&
+                  Math.abs(event.currentTarget.clientHeight - height) < 1
+                )
+                  state.following =
+                    Math.abs(
+                      event.currentTarget.scrollTop - state.anchor * state.unit,
+                    ) < 2;
+              }
+            : undefined
+        }
+        tabIndex={single ? 0 : undefined}
+        role={single ? "region" : undefined}
+        aria-label={single ? "시간대별 일정" : undefined}
+      >
         <DndContext
-          sensors={sensors}
+          key={mobile ? "mobile" : "desktop"}
+          sensors={mobile ? [] : sensors}
           onDragEnd={drag}
           onDragStart={(event) =>
             setDragging(event.active.data.current as Block)
@@ -402,11 +570,15 @@ export function TimetableGrid({
             <div className="columns" ref={cols}>
               {dates.map((date) => {
                 const daily = rows.filter((b) => b.date === date);
+                const lanes = single
+                  ? dayLanes(daily, points, unit)
+                  : undefined;
                 return (
                   <div
                     key={date}
                     className="daycol"
                     onDragOver={(e) => {
+                      if (mobile) return;
                       if (
                         e.dataTransfer.types.includes(
                           "application/haruflow-task",
@@ -415,6 +587,7 @@ export function TimetableGrid({
                         e.preventDefault();
                     }}
                     onDrop={(e) => {
+                      if (mobile) return;
                       const id = e.dataTransfer.getData(
                         "application/haruflow-task",
                       );
@@ -431,27 +604,7 @@ export function TimetableGrid({
                           ) * 15,
                         ),
                       );
-                      void change((d) => {
-                        const t = weeklyProgress(d, date, new Date()).find(
-                          (t) => t.id === id && t.status === "open",
-                        );
-                        if (!t) return;
-                        const n = placementLength(t);
-                        if (
-                          !n ||
-                          start + n > 1440 ||
-                          date < today() ||
-                          (date === today() && start < minute()) ||
-                          range(d, date).some(
-                            (b) => b.start_min < start + n && b.end_min > start,
-                          )
-                        )
-                          throw Error("해당 시간에 배치할 수 없어요.");
-                        saveBlock(d, {
-                          ...makeBlock(t.title, date, start, n, t.color),
-                          weekly_task_id: t.id,
-                        });
-                      });
+                      place(id, date, start);
                     }}
                     aria-label={date + " 시간표"}
                     style={{
@@ -482,27 +635,76 @@ export function TimetableGrid({
                         return;
                       }
                       const end = point(e);
-                      const dragged = Math.abs(e.clientY - g.y) > 6;
+                      const dragged = Math.abs(dy) > 6;
+                      if (mobile && dragged) return;
                       const tapStart = Math.min(
                         1425,
                         Math.round(g.min / 15) * 15,
                       );
+                      if (single) {
+                        const start = dragged
+                          ? Math.min(
+                              1425,
+                              Math.floor(Math.min(g.min, end) / 15) * 15,
+                            )
+                          : tapStart;
+                        const until = Math.min(
+                          1440,
+                          Math.ceil(Math.max(g.min, end) / 15) * 15,
+                        );
+                        const slot = daySlot(
+                          start,
+                          daily.find((b) => b.start_min > start)?.start_min,
+                        );
+                        open({
+                          kind: "compose",
+                          date,
+                          start,
+                          length: dragged
+                            ? Math.max(15, until - start)
+                            : slot.length,
+                        });
+                        return;
+                      }
                       open({
-                        kind: "add",
-                        weekly: !single,
+                        kind: "compose",
                         date,
                         start: dragged ? Math.min(g.min, end) : tapStart,
                         length: dragged
                           ? Math.max(1, Math.abs(end - g.min))
-                          : tapStart > 1380
-                            ? 1440 - tapStart
-                            : undefined,
+                          : daySlot(
+                              tapStart,
+                              daily.find((b) => b.start_min > tapStart)
+                                ?.start_min,
+                            ).length,
                       });
                     }}
                   >
+                    {preview?.date === date && (
+                      <div
+                        className="hf-drop-preview"
+                        style={{
+                          top: Math.min(preview.start * unit, 1440 * unit - 24),
+                          height: Math.max(24, preview.length * unit),
+                        }}
+                      >
+                        <strong>
+                          {clock(preview.start)}
+                          {preview.length > 0 &&
+                            " – " + clock(preview.start + preview.length)}
+                        </strong>
+                        {preview.label}
+                      </div>
+                    )}
                     {daily.map((b, i) => (
                       <Tile
-                        nextStart={daily[i + 1]?.start_min ?? 1440}
+                        mobile={mobile}
+                        lane={lanes?.get(b.id)}
+                        onStart={onStart}
+                        onOpen={onOpen}
+                        nextStart={
+                          single ? 1440 : (daily[i + 1]?.start_min ?? 1440)
+                        }
                         key={b.id}
                         b={b}
                         unit={unit}
@@ -517,9 +719,32 @@ export function TimetableGrid({
                       />
                     ))}
                     {single &&
+                      points.map(({ task, at }) => (
+                        <button
+                          className={"hf-day-point " + task.color}
+                          {...taskDragProps(task, !mobile)}
+                          key={task.id}
+                          style={{
+                            ...laneStyle(lanes?.get(task.id)),
+                            top: Math.min(at * unit, 1440 * unit - 29),
+                          }}
+                          onClick={() => onPoint?.(task)}
+                        >
+                          <time>{clock(at)}</time>
+                          <b>{task.title}</b>
+                        </button>
+                      ))}
+                    {single &&
+                      !points.length &&
                       daily.map((b, i) => {
                         const gap = (daily[i + 1]?.start_min ?? 0) - b.end_min;
-                        return gap >= 10 && gap <= 30 ? (
+                        return gap >= 20 &&
+                          gap <= 30 &&
+                          !daily.some(
+                            (other) =>
+                              other.start_min <= b.end_min &&
+                              other.end_min > b.end_min,
+                          ) ? (
                           <span
                             className="buffer"
                             key={b.id}
@@ -533,7 +758,22 @@ export function TimetableGrid({
                 );
               })}
               {dates.includes(today(now)) && (
-                <div className="nowline" style={{ top: nowMin * unit }} />
+                <div className="nowline" style={{ top: nowMin * unit }}>
+                  {single && (
+                    <time
+                      style={{
+                        top:
+                          Math.min(
+                            1440 * unit - 12,
+                            Math.max(12, nowMin * unit),
+                          ) -
+                          nowMin * unit,
+                      }}
+                    >
+                      {clock(nowMin)}
+                    </time>
+                  )}
+                </div>
               )}
             </div>
           </div>

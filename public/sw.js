@@ -1,6 +1,11 @@
-const CACHE = "haruflow-shell-v2";
+const CACHE = "haruflow-shell-v7";
 const routes = [
   "/today",
+  "/todos",
+  "/upcoming",
+  "/completed",
+  "/trash",
+  "/goals",
   "/week",
   "/tasks",
   "/settings",

@@ -15,12 +15,15 @@ import {
 } from "@tanstack/react-query";
 import { toast, Toaster } from "sonner";
 import { cloud, read, write, type Snapshot } from "@/lib/repository";
+import { refreshAutomatic } from "@/lib/capture";
 import { type Data } from "@/lib/model";
 import { LoadingScreen } from "./LoadingScreen";
+
 export type Change = (draft: Data) => void;
 const Context = createContext<{
   data: Data;
-  change: (f: Change) => Promise<boolean>;
+  draftKey: string;
+  change: (f: Change, prepared?: boolean) => Promise<boolean>;
 } | null>(null);
 export function usePlanner() {
   const c = useContext(Context);
@@ -49,7 +52,9 @@ function Session({ children }: { children: ReactNode }) {
     networkMode: cloud ? "online" : "always",
     staleTime: Infinity,
     retry: false,
-    refetchOnWindowFocus: cloud ? false : "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: cloud ? 30000 : 8000,
+    refetchOnReconnect: "always",
   });
   useEffect(() => {
     const invalidate = () => {
@@ -77,13 +82,14 @@ function Session({ children }: { children: ReactNode }) {
       if (channel) void cloud?.removeChannel(channel);
     };
   }, [qc, user]);
-  function change(f: Change) {
+  function change(f: Change, prepared = false) {
     const op = queue.current.then(async () => {
       const prev = qc.getQueryData<Snapshot>(queryKey);
       if (!prev) return false;
       const data = structuredClone(prev.data);
       try {
         f(data);
+        if (!prepared) refreshAutomatic(data, new Date());
         await qc.cancelQueries({ queryKey });
         qc.setQueryData(queryKey, { ...prev, data });
         qc.setQueryData(queryKey, await write(prev, data));
@@ -133,7 +139,7 @@ function Session({ children }: { children: ReactNode }) {
         </form>
       </main>
     );
-  if (query.error)
+  if (query.error && !query.data)
     return (
       <main className="login card">
         <h2>일정을 불러올 수 없어요</h2>
@@ -143,7 +149,13 @@ function Session({ children }: { children: ReactNode }) {
     );
   if (!query.data) return <LoadingScreen />;
   return (
-    <Context.Provider value={{ data: query.data.data, change }}>
+    <Context.Provider
+      value={{
+        data: query.data.data,
+        change,
+        draftKey: "haru.draft." + (user || "local"),
+      }}
+    >
       {children}
     </Context.Provider>
   );
@@ -155,9 +167,10 @@ export function Provider({ children }: { children: ReactNode }) {
       <Session>{children}</Session>
       <Toaster
         position="bottom-center"
+        visibleToasts={1}
         mobileOffset={{
           top: 68,
-          bottom: "calc(84px + env(safe-area-inset-bottom))",
+          bottom: "calc(151px + env(safe-area-inset-bottom))",
         }}
         richColors
       />

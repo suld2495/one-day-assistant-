@@ -1,6 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import { focusPreferencesSchema, type FocusPreferences } from "./focus";
-import { schema, seed, type Data } from "./model";
+import { schema, emptyPlanner, type Data } from "./model";
 import { type LegacyPlanner, type Snapshot } from "./planner-data";
 import { legacyArchive, mergeLegacyPlanner } from "./planner-import";
 import { postgresUrl } from "./postgres-config.mjs";
@@ -14,7 +14,9 @@ function database() {
       max: 4,
       connectionTimeoutMillis: 5000,
     });
-    pool.on("error", (error) => console.error("PostgreSQL idle connection closed", error.message));
+    pool.on("error", (error) =>
+      console.error("PostgreSQL idle connection closed", error.message),
+    );
   }
   return pool;
 }
@@ -22,7 +24,7 @@ function database() {
 async function createPlanner(db: Pool | PoolClient) {
   await db.query(
     "INSERT INTO haruflow.planner (id, revision, data) VALUES (1, 0, $1) ON CONFLICT (id) DO NOTHING",
-    [seed()],
+    [emptyPlanner()],
   );
 }
 
@@ -100,7 +102,9 @@ async function saveRhythm(
   value: FocusPreferences,
   onlyIfMissing: boolean,
 ) {
-  const conflict = onlyIfMissing ? "NOTHING" : "UPDATE SET preferences = EXCLUDED.preferences";
+  const conflict = onlyIfMissing
+    ? "NOTHING"
+    : "UPDATE SET preferences = EXCLUDED.preferences";
   const result = await db.query(
     `INSERT INTO haruflow.focus_preferences (block_id, run_started_at, preferences) VALUES ($1, $2, $3)
      ON CONFLICT (block_id, run_started_at) DO ${conflict}`,

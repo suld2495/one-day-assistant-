@@ -1,6 +1,6 @@
 "use client";
 import { createClient } from "@supabase/supabase-js";
-import { schema, seed, type Data } from "./model";
+import { schema, emptyPlanner, type Data } from "./model";
 import { focusPreferencesSchema } from "./focus";
 import {
   snapshotSchema,
@@ -42,11 +42,16 @@ async function localRequest(method: string, data?: LegacyPlanner | Snapshot) {
   const response = await fetch("/api/planner", {
     method,
     cache: "no-store",
+    headers: {
+      "X-Haru-Format": "2",
+      ...(data ? { "Content-Type": "application/json" } : {}),
+    },
     ...(data && {
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
   });
+  if (response.status === 426)
+    throw Error("하루비서를 새로고침하고 다시 저장해 주세요.");
   if (response.status === 409)
     throw Error("다른 창에서 수정했어요. 다시 시도해 주세요.");
   if (!response.ok) throw Error("일정 데이터베이스에 연결하지 못했어요.");
@@ -73,7 +78,7 @@ export async function read(): Promise<Snapshot> {
   const result = await cloud.rpc("read_planner");
   if (result.error) throw result.error;
   if (!result.data) {
-    const data = seed();
+    const data = emptyPlanner();
     try {
       return await write(
         {
@@ -115,6 +120,7 @@ export async function write(prev: Snapshot, updated: Data): Promise<Snapshot> {
     remove[k] = [...before.keys()].filter((id) => !ids.has(id));
   }
   const changes = {
+    format: 2,
     put,
     remove,
     ...(prev.revision === 0 ||
@@ -126,6 +132,10 @@ export async function write(prev: Snapshot, updated: Data): Promise<Snapshot> {
     expected: prev.revision,
     changes,
   });
+  if (r.error?.code === "40001")
+    throw Error(
+      "다른 기기에서 수정했어요. 새 내용을 확인한 뒤 다시 저장해 주세요.",
+    );
   if (r.error) throw r.error;
   return { data, revision: r.data };
 }

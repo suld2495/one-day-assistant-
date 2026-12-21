@@ -1,4 +1,5 @@
 "use client";
+import { ProgressSettings } from "./ProgressCheck";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -219,6 +220,7 @@ export function Settings({
       <h4>알림</h4>
       <div className="card">
         {notify}
+        <ProgressSettings />
         <Row>
           <Bell />
           일정 시작 전 알림

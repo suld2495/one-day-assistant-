@@ -33,6 +33,7 @@ function tableUndo<T extends { id: string }>(before: T[], after: T[]) {
 // while a newer one is running, or orphan a block linked to a new goal.
 export function undoChanged(before: Data, after: Data): (d: Data) => void {
   const undoBlocks = tableUndo(before.schedule_blocks, after.schedule_blocks);
+  const undoFavorites = tableUndo(before.favorites, after.favorites);
   const undoTasks = tableUndo(before.weekly_tasks, after.weekly_tasks);
   const previousIds = new Set(before.weekly_tasks.map((t) => t.id));
   const added = new Set(
@@ -45,6 +46,9 @@ export function undoChanged(before: Data, after: Data): (d: Data) => void {
       throw Error("다른 타이머가 진행 중이라 되돌릴 수 없어요.");
     if (rows.some((b) => b.weekly_task_id && added.has(b.weekly_task_id)))
       throw Error("이 목표에 새 일정이 연결되어 있어요.");
+    if (tasks.some((t) => t.details?.parent && added.has(t.details.parent)))
+      throw Error("이 할 일에는 하위 항목이 있어요.");
+    d.favorites = undoFavorites(d.favorites);
     d.schedule_blocks = rows;
     d.weekly_tasks = tasks;
   };

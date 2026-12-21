@@ -16,12 +16,17 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   if (!allowLocalRequest(request))
     return new Response(null, { status: 403, headers });
+  if (request.headers.get("X-Haru-Format") !== "2")
+    return new Response("앱을 새로고침해 주세요.", { status: 426, headers });
   const input = snapshotSchema.safeParse(
     await request.json().catch(() => null),
   );
   if (!input.success) return new Response(null, { status: 400, headers });
 
-  const saved = await plannerStore().writePlanner(input.data.revision, input.data.data);
+  const saved = await plannerStore().writePlanner(
+    input.data.revision,
+    input.data.data,
+  );
   return saved
     ? Response.json(saved, { headers })
     : new Response(null, { status: 409, headers });
@@ -34,5 +39,7 @@ export async function POST(request: Request) {
     await request.json().catch(() => null),
   );
   if (!input.success) return new Response(null, { status: 400, headers });
-  return Response.json(await plannerStore().importPlanner(input.data), { headers });
+  return Response.json(await plannerStore().importPlanner(input.data), {
+    headers,
+  });
 }

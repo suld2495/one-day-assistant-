@@ -1,26 +1,29 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { taskDragProps } from "@/lib/grid-gesture";
+import { Workspace, WorkspaceNav, ComposeSheet } from "./Workspace";
+import { ProgressCheck, CheckHistory } from "./ProgressCheck";
+import { plannerRoutes } from "@/lib/planner-routes";
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+} from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
-  Sun,
-  Sparkles,
-  X,
-  LocateFixed,
-  CalendarDays,
-  SquareCheck,
-  Settings as Gear,
   Zap,
+  GripVertical,
   Plus,
   ChevronLeft,
   ChevronRight,
-  Moon,
-  List,
-  CalendarRange,
-  CalendarCheck2,
   Timer as TimerIcon,
   CheckCircle2,
   RotateCcw,
+  Repeat2,
   PencilLine,
   Trash2,
 } from "lucide-react";
@@ -28,28 +31,34 @@ import { usePlanner } from "./Provider";
 import { TimetableGrid } from "./Grid";
 import { AddSchedule, TemplateEditor } from "./Editors";
 import { Settings, Manage, Hours } from "./Settings";
-import { ModalBox, TimeChip, Length, DateChip, Actions } from "./ui/forms";
+import { ModalBox } from "./ui/forms";
+import { ScheduleFields } from "./ScheduleForm";
+import { ScheduledStart } from "./ScheduledStart";
+import { EntryDetail } from "./EntryDetail";
+import { useStartEntry } from "./useStartEntry";
+import { blank, repeatText } from "@/lib/occurrences";
+import { scheduleTime } from "@/lib/schedule-time";
 import { range, saveBlock, activeGoals } from "@/lib/calendar";
 import {
+  startFocus,
   recordedDuration,
   editFocusBlock,
   markBlockDone,
   unmarkBlockDone,
 } from "@/lib/focus";
+import { daySlot, todoLayout } from "@/lib/day-layout";
 import { useUI } from "@/lib/ui";
 import {
   clock,
   minute,
   today,
   monday,
-  shiftThreeDayView,
   plus,
   label,
   duration,
 } from "@/lib/time";
-import { type Block, type Data } from "@/lib/model";
+import { type Block, type Data, type Task } from "@/lib/model";
 import {
-  FocusCard,
   PastTimer,
   Timer,
   Transition,
@@ -59,21 +68,15 @@ import {
 } from "./Focus";
 import { RecordEditor } from "./RecordEditor";
 import { Sudden } from "./Sudden";
-import { Tasks, TaskEditor } from "./Tasks";
+import { TaskEditor } from "./Tasks";
 import { Evening } from "./Evening";
-import { dayState, reviewable, dayTotals } from "@/lib/day";
+
 import { weeklyProgress, suggestPlacement } from "@/lib/goals";
 import { Goals, GoalEditor, GoalSelect, usePlaceToday } from "./Goals";
 import { useScheduleChange } from "./useScheduleChange";
-import { Quick } from "./Quick";
+
 import { KeyEditor, ServiceSettings, ServiceWorker } from "./Services";
 import { usePushDevice, PushSettings, ScheduleReminders } from "./Reminders";
-const tabs = [
-  { path: "/today", title: "오늘", icon: Sun },
-  { path: "/week", title: "주간", icon: CalendarDays },
-  { path: "/tasks", title: "할 일", icon: SquareCheck },
-  { path: "/settings", title: "설정", icon: Gear },
-];
 export function useClock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -89,6 +92,8 @@ export function useClock() {
 }
 function miniBarStatus(block: Block, now: Date) {
   if (block.paused_at) return "휴식 중";
+  if (block.capture?.stopwatch)
+    return digits(Math.floor(timing(block, now).elapsed / 1000));
   const { remaining, seconds } = timing(block, now);
   return (remaining < 0 ? "+" : "") + digits(seconds);
 }
@@ -97,11 +102,25 @@ function Detail({ b, now }: { b: Block; now: Date }) {
     commit = useScheduleChange(),
     open = useUI((x) => x.open),
     close = () => open(null),
-    [startMin, setStartMin] = useState(b.start_min),
+    [title, setTitle] = useState(b.title),
+    [tag, setTag] = useState(b.capture?.tag ?? ""),
+    [notes, setNotes] = useState(b.capture?.notes ?? ""),
+    [more, setMore] = useState(""),
+    [child, setChild] = useState<Task | null>(null),
+    [time, setTime] = useState<number | null>(b.start_min),
     [selectedDate, setSelectedDate] = useState(b.date),
     [durationMin, setDurationMin] = useState(b.end_min - b.start_min),
     [goalId, setGoalId] = useState(b.weekly_task_id ?? "");
   const { start, complete } = useFocus();
+  const startEntry = useStartEntry();
+  const startMin = time ?? b.start_min;
+  const task =
+    b.status === "scheduled" && b.capture?.occurrence
+      ? data.weekly_tasks.find(
+          (t) => t.id === b.weekly_task_id && t.details && !t.activity_goal,
+        )
+      : undefined;
+  const rule = data.recurring_rules.find((r) => r.id === b.recurring_rule_id);
   const done = b.status === "done",
     running = b.status === "in_progress",
     day = today(now);
@@ -121,12 +140,18 @@ function Detail({ b, now }: { b: Block; now: Date }) {
         ? ""
         : b.weekly_task_id;
   const dirty =
+    title.trim() !== b.title ||
+    tag !== (b.capture?.tag ?? "") ||
+    notes !== (b.capture?.notes ?? "") ||
+    time === null ||
     startMin !== b.start_min ||
     selectedDate !== b.date ||
     end !== b.end_min ||
     (link || null) !== b.weekly_task_id;
   const invalid =
-    !Number.isInteger(durationMin) ||
+    !title.trim() ||
+    time === null ||
+    !!scheduleTime(time, durationMin).error ||
     durationMin < 1 ||
     end > 1440 ||
     (done && !past && dirty) ||
@@ -135,10 +160,11 @@ function Detail({ b, now }: { b: Block; now: Date }) {
         (selectedDate === day && startMin > minute(now))));
   function edit(d: Data) {
     const moved = editFocusBlock(d, b, selectedDate, startMin, durationMin);
-    if (canLink) {
-      moved.weekly_task_id = link || null;
-      saveBlock(d, moved);
-    }
+    if (canLink) moved.weekly_task_id = link || null;
+    moved.title = title.trim();
+    if (tag !== (b.capture?.tag ?? "") || notes !== (b.capture?.notes ?? ""))
+      moved.capture = { ...moved.capture, tag, notes };
+    saveBlock(d, moved);
     return moved;
   }
   async function save(asDone = false) {
@@ -153,32 +179,34 @@ function Detail({ b, now }: { b: Block; now: Date }) {
     )
       close();
   }
-  return (
-    <ModalBox title={b.title} close={close} focusContainerOnOpen>
-      <div className="row date-chips">
-        <DateChip value={selectedDate} set={setSelectedDate} />
-        <TimeChip value={startMin} set={setStartMin} />
-        <small>{end <= 1440 ? "→ " + clock(end) : "자정을 넘어요"}</small>
-      </div>
-      <Length n={durationMin} set={setDurationMin} />
-      {canLink && (
-        <GoalSelect date={selectedDate} value={link ?? ""} set={setGoalId} />
-      )}
-      {done && (
-        <small>
-          {!past && dirty
-            ? "완료한 일정은 현재 시각까지만 기록할 수 있어요."
-            : "실제 " +
-              recordedDuration(b) +
-              " · 휴식 " +
-              duration(Math.floor(b.paused_ms / 60000))}
-        </small>
-      )}
-      {!dirty && !done && current && !running && minute(now) > b.start_min && (
-        <button className="text-btn" onClick={() => start(b, false)}>
-          {clock(b.start_min)}부터 하고 있었어요
-        </button>
-      )}
+  const exclude = !dirty && (
+    <button
+      className="detail-exclude"
+      aria-label="시간표에서 제외"
+      onClick={async () => {
+        if (
+          await commit((d) => {
+            if (done) unmarkBlockDone(d, b);
+            saveBlock(d, {
+              ...b,
+              status: "excluded",
+              actual_start_at: null,
+              actual_end_at: null,
+              paused_at: null,
+              paused_ms: 0,
+            });
+          }, "이 일정만 시간표에서 제외했어요")
+        )
+          close();
+      }}
+    >
+      <Trash2 aria-hidden />
+      {task ? "시간표에서 제외" : "제외"}
+    </button>
+  );
+  const actions = (
+    <div className="sf-block-actions">
+      <CheckHistory block={b} />
       {(!dirty || (past && !running && !done)) && (
         <div className="detail-actions">
           {!dirty && !done && (b.date === day || running) && (
@@ -224,134 +252,223 @@ function Detail({ b, now }: { b: Block; now: Date }) {
               </button>
             )
           )}
-          {!dirty && (
-            <button
-              className="detail-exclude"
-              aria-label="시간표에서 제외"
-              onClick={async () => {
-                if (
-                  await commit((d) => {
-                    if (done) unmarkBlockDone(d, b);
-                    saveBlock(d, {
-                      ...b,
-                      status: "excluded",
-                      actual_start_at: null,
-                      actual_end_at: null,
-                      paused_at: null,
-                      paused_ms: 0,
-                    });
-                  }, "이 일정만 시간표에서 제외했어요")
-                )
-                  close();
-              }}
-            >
-              <Trash2 aria-hidden />
-              제외
-            </button>
-          )}
+          {exclude}
         </div>
       )}
-      {dirty && (
-        <footer className="detail-footer">
-          <Actions
-            close={close}
-            save={() => save()}
-            disabled={invalid}
-            label="변경 저장"
+    </div>
+  );
+  if (task) {
+    const item = child ?? task;
+    const date = child
+      ? (item.details?.planned ?? day)
+      : b.capture!.occurrence!;
+    return (
+      <EntryDetail
+        now={now}
+        key={item.id + date}
+        item={item}
+        date={date}
+        close={close}
+        block={child ? undefined : b}
+        actions={
+          child ? undefined : (
+            <>
+              <CheckHistory block={b} />
+              {!item.details?.repeat && exclude}
+            </>
+          )
+        }
+        onComplete={
+          child
+            ? undefined
+            : current
+              ? async () => {
+                  await complete(b);
+                }
+              : past
+                ? () => save(true)
+                : undefined
+        }
+        completeLabel={current ? "지금 완료" : "예정대로 완료"}
+        onStart={child ? undefined : b.date === day ? () => start(b) : null}
+        navigate={(item) => setChild(item.id === task.id ? null : item)}
+        start={(t) => startEntry(t, undefined, date)}
+      />
+    );
+  }
+  const conflict =
+    time !== null && durationMin > 0
+      ? range(data, selectedDate).find(
+          (row) => row.id !== b.id && row.start_min < end && row.end_min > time,
+        )
+      : undefined;
+  return (
+    <ModalBox
+      className="hf-sheet"
+      title="일정 수정"
+      close={close}
+      focusContainerOnOpen
+    >
+      <div className="schedule-form">
+        <div className="sf-content">
+          <div className="sf-title">
+            <input
+              aria-label="일정 제목"
+              placeholder="일정 제목"
+              maxLength={180}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !invalid)
+                  void save();
+              }}
+            />
+          </div>
+          <ScheduleFields
+            schedule
+            info={{ ...blank(), planned: selectedDate, at: time, tag, notes }}
+            minutes={durationMin}
+            more={more}
+            toggle={(name) => setMore((m) => (m === name ? "" : name))}
+            setMinutes={setDurationMin}
+            conflict={conflict?.title}
+            patch={(fields) => {
+              if (fields.planned) setSelectedDate(fields.planned);
+              if (fields.at !== undefined) setTime(fields.at);
+              if (fields.tag !== undefined) setTag(fields.tag);
+              if (fields.notes !== undefined) setNotes(fields.notes);
+            }}
+            block={{
+              repeat: rule && (
+                <div className="sf-option">
+                  <div className="sf-line">
+                    <Repeat2 size={17} />
+                    <b>반복</b>
+                    <span>
+                      {repeatText([...rule.days_of_week].sort().join(""))} ·
+                      이번만 수정
+                    </span>
+                  </div>
+                </div>
+              ),
+            }}
           />
+          <div className="sf-block-meta">
+            {canLink && (
+              <GoalSelect
+                date={selectedDate}
+                value={link ?? ""}
+                set={setGoalId}
+              />
+            )}
+            {done && (
+              <small>
+                {!past && dirty
+                  ? "완료한 일정은 현재 시각까지만 기록할 수 있어요."
+                  : "실제 " +
+                    recordedDuration(b) +
+                    " · 휴식 " +
+                    duration(Math.floor(b.paused_ms / 60000))}
+              </small>
+            )}
+
+            {running && invalid && (
+              <small>
+                진행 중인 일정은 같은 날짜에서 현재 시각 이전에 시작해야 해요.
+              </small>
+            )}
+          </div>
+          {actions}
+        </div>
+        {b.status === "scheduled" && (
+          <ScheduledStart
+            date={selectedDate}
+            at={time}
+            now={now}
+            dirty={dirty}
+            disabled={invalid}
+            begin={(d, clickTime) =>
+              startFocus(d, dirty ? edit(d) : b, clickTime, false)
+            }
+            close={close}
+          />
+        )}
+        <footer className="sf-footer">
+          <button onClick={close}>취소</button>
+          <button
+            className="primary"
+            disabled={invalid}
+            onClick={() => (dirty ? save() : close())}
+          >
+            변경 저장
+          </button>
         </footer>
-      )}
+      </div>
     </ModalBox>
   );
 }
 
-function Agenda({ rows, now }: { rows: Block[]; now: Date }) {
-  const open = useUI((s) => s.open),
-    commit = useScheduleChange();
-  return (
-    <div className="agenda">
-      {rows.map((b) => {
-        const done = b.status === "done",
-          rest = b.block_type === "rest",
-          past = b.end_min <= minute(now) && b.status === "scheduled",
-          active = b.status === "in_progress";
-        return (
-          <div key={b.id} className={"agenda-row " + b.color}>
-            <button
-              className="agenda-open"
-              onClick={() => open({ kind: "detail", block: b })}
-            >
-              <time>
-                {clock(b.start_min)}
-                <small>{clock(b.end_min)}</small>
-              </time>
-              <span>
-                <b>{b.title}</b>
-                <small>
-                  {done
-                    ? "완료 · 실제 " + recordedDuration(b)
-                    : active
-                      ? "진행 중"
-                      : rest
-                        ? "휴식"
-                        : past
-                          ? "기록 확인"
-                          : b.start_min <= minute(now)
-                            ? "현재 일정"
-                            : "예정"}
-                </small>
-              </span>
-            </button>
-            {past && !rest && (
-              <button
-                className="record"
-                aria-label={b.title + " 예정대로 완료"}
-                onClick={() =>
-                  commit((d) => markBlockDone(d, b), "예정대로 완료했어요")
-                }
-              >
-                <CheckCircle2 size={16} />
-                예정대로 완료
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {!rows.length && <p>오늘 등록한 일정이 없어요.</p>}
-    </div>
-  );
-}
-
-export function Planner() {
-  const quickToggle = useRef<HTMLButtonElement>(null);
-  const closeQuick = () => {
-    setQuickOpen(false);
-    quickToggle.current?.focus({ preventScroll: true });
-  };
+function useShellState() {
+  const { data } = usePlanner();
   const push = usePushDevice();
-  const path = usePathname(),
-    { data } = usePlanner(),
-    { modal, open } = useUI(),
-    now = useClock(),
-    day = today(now),
-    min = minute(now),
-    [anchor, setAnchor] = useState(day),
-    [sevenDays, setSevenDays] = useState(false),
-    [mobile, setMobile] = useState(false),
-    [showPool, setShowPool] = useState(false),
-    [quickOpen, setQuickOpen] = useState(false),
-    [jumpToNow, setJumpToNow] = useState(0),
-    [view, setView] = useState<"list" | "grid" | null>(null),
-    [showGoals, setShowGoals] = useState(false);
-  useEffect(() => {
+  const now = useClock();
+  const day = today(now);
+  const [mobile, setMobile] = useState(false);
+  useLayoutEffect(() => {
     const mq = matchMedia("(max-width: 767px)");
     const update = () => setMobile(mq.matches);
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
   }, []);
+  const todayLayout = useMemo(() => todoLayout(data, day), [data, day]);
+  const active = data.schedule_blocks.find((b) => b.status === "in_progress");
+  return { push, now, day, mobile, todayLayout, active };
+}
+
+const ShellContext = createContext<ReturnType<typeof useShellState> | null>(
+  null,
+);
+
+export function PlannerShell({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  const state = useShellState();
+  const { push, now, active, todayLayout } = state;
+  const timer = path.startsWith("/timer/");
+  const timerId = path.split("/")[2];
+  return (
+    <ShellContext.Provider value={state}>
+      <ServiceWorker />
+      {active && <ProgressCheck key={active.id} block={active} now={now} />}
+      <ScheduleReminders
+        now={now}
+        device={push.device}
+        timerId={timer ? timerId : undefined}
+      />
+      {plannerRoutes.includes(path.slice(1)) && (
+        <WorkspaceNav todoCount={todayLayout.count} />
+      )}
+      {children}
+    </ShellContext.Provider>
+  );
+}
+
+function usePlannerShell() {
+  const state = useContext(ShellContext);
+  if (!state) throw Error("PlannerShell not ready");
+  return state;
+}
+
+export function Planner() {
+  const { push, now, day, mobile, todayLayout, active } = usePlannerShell();
+  const path = usePathname(),
+    { data } = usePlanner(),
+    { modal, open } = useUI(),
+    [anchor, setAnchor] = useState(day),
+    [sevenDays, setSevenDays] = useState(false),
+    [showPool, setShowPool] = useState(false),
+    [showGoals, setShowGoals] = useState(false);
   useEffect(() => {
-    setQuickOpen(false);
     const last = useUI.getState().modal;
     if (!(last?.kind === "complete" && path === "/timer/" + last.block.id))
       open(null);
@@ -366,153 +483,63 @@ export function Planner() {
       open({ kind: "evening" });
   }, [path, open]);
   const week = path === "/week",
-    tasks = path === "/tasks",
     settings = path.startsWith("/settings"),
     manage = settings && path !== "/settings",
     timer = path.startsWith("/timer/");
-  const rows = range(data, day),
-    totals = dayTotals(rows, now),
-    pending = reviewable(rows).filter((b) => b.end_min <= min),
-    { current, next } = dayState(rows, min),
-    list = view ? view === "list" : !current && !next && rows.length > 0;
+  const { rows } = todayLayout;
   const weekStart = monday(anchor),
     short = mobile && !sevenDays,
-    count = short ? 3 : 7,
-    first = short
-      ? anchor > plus(weekStart, 4)
-        ? plus(weekStart, 4)
-        : anchor
-      : weekStart,
+    count = short ? 1 : 7,
+    first = short ? anchor : weekStart,
     dates = Array.from({ length: count }, (_, i) => plus(first, i));
   const add = () => {
-    if (tasks) {
-      open({ kind: "task" });
-      return;
-    }
-    const date = week ? anchor : day;
+    const start =
+      anchor === day
+        ? Math.ceil(minute(now) / 15) * 15
+        : data.settings.active_start_min;
     open({
-      kind: "add",
-      weekly: week,
-      date,
-      suggestTime: true,
-      start: date === day ? min : data.settings.active_start_min,
+      kind: "compose",
+      date: anchor,
+      ...daySlot(
+        start,
+        range(data, anchor).find((b) => b.start_min > start)?.start_min,
+      ),
     });
   };
   const place = usePlaceToday();
   const pool =
     week && weekStart >= monday(day)
       ? weeklyProgress(data, weekStart, now).filter(
-          (t) => t.status === "open" && t.needed > 0,
+          (t) => t.status === "open" && t.needed > 0 && !t.details?.repeat,
         )
       : [];
   const weekMove = (dir: number) =>
-    setAnchor(
-      short && !showGoals
-        ? shiftThreeDayView(first, dir)
-        : plus(anchor, dir * 7),
-    );
-  const focusCard = (
-    <FocusCard b={current} now={now} next={next} compact={mobile} />
-  );
+    setAnchor(short && !showGoals ? plus(first, dir) : plus(anchor, dir * 7));
   const mobileActions = (
-    <div className="row mobile-only mobile-actions">
-      {path === "/today" && (
-        <button
-          ref={quickToggle}
-          className="quick-toggle"
-          aria-label={quickOpen ? "문장 입력 닫기" : "문장으로 일정 추가"}
-          title={quickOpen ? "문장 입력 닫기" : "문장으로 일정 추가"}
-          aria-expanded={quickOpen}
-          onClick={() => setQuickOpen((v) => !v)}
-        >
-          {quickOpen ? <X size={19} /> : <Sparkles size={19} />}
-        </button>
-      )}
-      <button
-        aria-label="돌발 상황"
-        className="amber"
-        onClick={() => open({ kind: "sudden" })}
-      >
-        <Zap size={19} />
-      </button>
-      <button
-        aria-label={tasks ? "할 일 추가" : "일정 등록"}
-        className="primary"
-        onClick={add}
-      >
-        <Plus size={19} />
-        <span>{tasks ? "할 일" : "일정"}</span>
-      </button>
-    </div>
-  );
-  const active = data.schedule_blocks.find((b) => b.status === "in_progress");
-  const previous = active && active.date < day ? active : undefined;
-  const reminder = previous && (
     <button
-      className="previous-timer"
-      onClick={() => open({ kind: "pastTimer", block: previous })}
+      className="mobile-only icon"
+      aria-label="돌발 상황"
+      onClick={() => open({ kind: "sudden" })}
     >
-      <TimerIcon size={18} />
-      <span>
-        {label(previous.date, "M/d")} · {previous.title}
-      </span>
-      <b>종료 시각 확인</b>
-      <ChevronRight size={15} />
+      <Zap size={19} />
     </button>
   );
+  const previous = active && active.date < day ? active : undefined;
   const timerId = path.split("/")[2];
   const timerBlock =
     data.schedule_blocks.find((b) => b.id === timerId) ||
     rows.find((b) => b.id === timerId);
   return (
     <>
-      <ServiceWorker />
-      <ScheduleReminders
-        now={now}
-        device={push.device}
-        timerId={timer ? timerId : undefined}
-      />
-      {!timer && (
-        <aside className="nav">
-          <Link href="/today" className="brand">
-            <span>
-              <CalendarCheck2 />
-            </span>
-            하루비서
-          </Link>
-          <nav>
-            {tabs.map((t) => (
-              <Link
-                key={t.path}
-                className={
-                  path === t.path || (settings && t.path === "/settings")
-                    ? "active"
-                    : ""
-                }
-                href={t.path}
-              >
-                <t.icon />
-                {t.title}
-              </Link>
-            ))}
-          </nav>
-          <button
-            className="amber side-action"
-            onClick={() => open({ kind: "sudden" })}
-          >
-            <Zap /> 돌발 상황
-          </button>
-        </aside>
-      )}
       <main
         className={
           timer
             ? "timer-page"
-            : path === "/today"
-              ? "workspace today-page"
-              : week
-                ? "workspace week-page"
-                : "workspace"
+            : week
+              ? "workspace week-page"
+              : settings
+                ? "workspace"
+                : "workspace hf-page"
         }
       >
         {timer ? (
@@ -553,14 +580,15 @@ export function Planner() {
                   {label(
                     showGoals ? weekStart : first,
                     mobile ? "M/d" : "M월 d일",
-                  )}{" "}
-                  –{" "}
-                  {label(
-                    showGoals ? plus(weekStart, 6) : dates[count - 1],
-                    mobile ? "M/d" : "M월 d일",
                   )}
+                  {(showGoals || !short) &&
+                    " – " +
+                      label(
+                        showGoals ? plus(weekStart, 6) : dates[count - 1],
+                        mobile ? "M/d" : "M월 d일",
+                      )}
                 </h1>
-                <button onClick={() => setAnchor(day)}>이번 주</button>
+                <button onClick={() => setAnchor(day)}>오늘</button>
               </div>
               {mobileActions}
               <div className="week-actions desktop-only">
@@ -569,6 +597,38 @@ export function Planner() {
                 </button>
               </div>
             </header>
+            {short && !showGoals && (
+              <div className="hf-strip">
+                {Array.from({ length: 7 }, (_, i) => plus(weekStart, i)).map(
+                  (d) => (
+                    <button
+                      key={d}
+                      aria-pressed={d === anchor}
+                      onClick={() => setAnchor(d)}
+                    >
+                      {label(d, "EEE")}
+                      <b>{label(d, "d")}</b>
+                    </button>
+                  ),
+                )}
+              </div>
+            )}
+            {data.weekly_tasks
+              .filter(
+                (t) =>
+                  t.details?.planned &&
+                  t.details.at != null &&
+                  !t.estimated_min &&
+                  dates.includes(t.details.planned) &&
+                  !t.details.trashed &&
+                  t.status === "open",
+              )
+              .map((t) => (
+                <Link key={t.id} href="/upcoming">
+                  {label(t.details!.planned!, "M/d")} {clock(t.details!.at!)}{" "}
+                  {t.title}　
+                </Link>
+              ))}
             <div className="row between week-toolbar">
               <div className="segments week-mode">
                 <button
@@ -588,7 +648,7 @@ export function Planner() {
               </div>
               {!showGoals && (
                 <div className="segments mobile-only">
-                  {[3, 7].map((n) => (
+                  {[1, 7].map((n) => (
                     <button
                       aria-pressed={n === count}
                       className={n === count ? "primary" : ""}
@@ -629,8 +689,9 @@ export function Planner() {
                       <small>더 배치할 시간이 없어요.</small>
                     ) : (
                       <small>
-                        시간을 눌러 빈칸에 넣으세요.
-                        {!mobile && " 시간표에 직접 끌어 놓을 수도 있어요."}
+                        {mobile
+                          ? "누르면 추천 시간에 배치돼요."
+                          : "누르면 추천 시간에, 끌어 놓으면 원하는 시간에 배치돼요."}
                       </small>
                     )}
                     {pool.map((t) => {
@@ -645,13 +706,7 @@ export function Planner() {
                         <button
                           key={t.id}
                           className="pool-item"
-                          draggable={!mobile}
-                          onDragStart={(e) =>
-                            e.dataTransfer.setData(
-                              "application/haruflow-task",
-                              t.id,
-                            )
-                          }
+                          {...taskDragProps(t, !mobile)}
                           aria-disabled={!slot}
                           onClick={async () => {
                             if (slot && (await place(t.id, slot))) {
@@ -660,6 +715,11 @@ export function Planner() {
                             }
                           }}
                         >
+                          {!mobile && (
+                            <span className="hf-grip" aria-hidden="true">
+                              <GripVertical size={17} />
+                            </span>
+                          )}
                           <span className="row between">
                             <b>{t.title}</b>
                             <small>{duration(t.needed)} 필요</small>
@@ -682,6 +742,7 @@ export function Planner() {
                   </aside>
                 )}
                 <TimetableGrid
+                  mobile={mobile}
                   dates={dates}
                   now={now}
                   selectedDate={anchor}
@@ -690,91 +751,26 @@ export function Planner() {
               </div>
             )}
           </>
-        ) : tasks ? (
-          <Tasks now={now} actions={mobileActions} />
         ) : (
-          <div className="today-layout">
-            <div className="today-overview">
-              <header className="today-head mobile-only">
-                <h1>
-                  {label(day, "M월 d일")} <span>{label(day, "(EEE)")}</span>
-                </h1>
-                {mobileActions}
-              </header>
-              {(!mobile || quickOpen) && (
-                <Quick onClose={mobile ? closeQuick : undefined} />
-              )}
-              {mobile && focusCard}
-              <section className="timeline card">
-                <div className="row between agenda-head">
-                  <div className="row agenda-name">
-                    <h2>{mobile ? "오늘 일정" : label(day)}</h2>
-                    {mobile && (
-                      <button
-                        className="text-btn jump-now"
-                        aria-label={"현재 시각으로 이동, " + clock(min)}
-                        title="현재 시각으로 이동"
-                        onClick={() => {
-                          setView("grid");
-                          setJumpToNow((n) => n + 1);
-                        }}
-                      >
-                        <LocateFixed size={15} />
-                        {clock(min)}
-                      </button>
-                    )}
-                  </div>
-                  <div className="segments">
-                    <button
-                      aria-pressed={!list}
-                      className={list ? "" : "primary"}
-                      onClick={() => setView("grid")}
-                    >
-                      <CalendarRange size={16} />
-                      시간표
-                    </button>
-                    <button
-                      aria-pressed={list}
-                      className={list ? "primary" : ""}
-                      onClick={() => setView("list")}
-                    >
-                      <List size={16} />
-                      목록
-                    </button>
-                  </div>
-                </div>
-                <div className="row between day-totals">
-                  <span>
-                    완료 {totals.done}개 · 누적 {duration(totals.actual)}
-                  </span>
-                  <button
-                    className="text-btn"
-                    onClick={() => open({ kind: "evening" })}
-                  >
-                    <Moon size={16} />
-                    {pending.length
-                      ? "기록 확인 " + pending.length + "개"
-                      : "하루 정리"}
-                  </button>
-                </div>
-                {list ? (
-                  <Agenda rows={rows} now={now} />
-                ) : (
-                  <TimetableGrid
-                    dates={[day]}
-                    single
-                    now={now}
-                    jumpToNow={jumpToNow}
-                  />
-                )}
-              </section>
-            </div>
-            <div className="right-rail">
-              {!mobile && focusCard}
-              {reminder}
-              <Goals now={now} compact />
-            </div>
-          </div>
+          <Workspace
+            key={path}
+            now={now}
+            mobile={mobile}
+            todayLayout={todayLayout}
+          />
+        )}
+        {week && mobile && (
+          <button className="hf-plus" aria-label="일정 추가" onClick={add}>
+            <Plus />
+          </button>
+        )}
+        {modal?.kind === "compose" && (
+          <ComposeSheet
+            date={modal.date}
+            at={modal.start}
+            minutes={modal.length}
+            close={() => open(null)}
+          />
         )}
       </main>
       {modal?.kind === "goal" && <GoalEditor item={modal.item} />}
@@ -790,7 +786,7 @@ export function Planner() {
         <RecordEditor block={modal.block} close={() => open(null)} />
       )}
       {modal?.kind === "complete" && <Transition m={modal} now={now} />}{" "}
-      {active && !timer && (week || tasks || settings) && (
+      {active && !timer && (
         <Link
           className={settings ? "mini-bar mini-bar-wide" : "mini-bar"}
           data-running={previous || active.paused_at ? undefined : ""}
@@ -810,7 +806,7 @@ export function Planner() {
         (previous && modal.block.id === previous.id ? (
           <PastTimer block={previous} />
         ) : (
-          <Detail b={modal.block} now={now} />
+          <Detail key={"detail-" + modal.block.id} b={modal.block} now={now} />
         ))}
     </>
   );

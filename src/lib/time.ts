@@ -45,8 +45,10 @@ export function shiftThreeDayView(first: string, direction: number) {
   return first === start || candidate >= start ? candidate : start;
 }
 
-// The grid displays six hours. Leave more space ahead on today's screen.
-export function timetableStart(nowMin: number, single: boolean) {
+// Keep the visible range inside the day, even at midnight.
+export function timetableStart(nowMin: number, single: boolean, hours = 6) {
   const pastHours = single ? 1 : 2;
-  return Math.min(18, Math.max(0, Math.floor(nowMin / 60) - pastHours)) * 60;
+  return (
+    Math.min(24 - hours, Math.max(0, Math.floor(nowMin / 60) - pastHours)) * 60
+  );
 }

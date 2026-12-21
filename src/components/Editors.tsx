@@ -1,10 +1,13 @@
 "use client";
 import { useId, useState } from "react";
 import * as Select from "@radix-ui/react-select";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Repeat2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { type Modal, useUI } from "@/lib/ui";
+import { ScheduleFields } from "./ScheduleForm";
+import { blank, repeatText } from "@/lib/occurrences";
+import { scheduleTime } from "@/lib/schedule-time";
 import { usePlanner } from "./Provider";
 import { type Color, isRestTemplate, uid, makeBlock } from "@/lib/model";
 import { duration, minute, today, clock } from "@/lib/time";
@@ -41,13 +44,22 @@ export function TemplateEditor({ m }: { m: Template }) {
     [length, setLength] = useState(m.item?.duration_min || 60),
     [color, setColor] = useState<Color>(m.item?.color || "mint"),
     [days, setDays] = useState(r?.days_of_week || allDays),
-    [start, setStart] = useState(r?.start_min ?? 540),
+    [start, setStart] = useState<number | null>(r?.start_min ?? 540),
+    [planned, setPlanned] = useState<string | null>(r?.starts_on ?? null),
+    [more, setMore] = useState(""),
     [rest, setRest] = useState(m.item ? isRestTemplate(m.item) : false),
     type = m.kind === "rule" ? "ruleIds" : "favoriteIds",
     [goal, setGoal] = useState(
       linkedGoal(data, today(), type, m.item?.id ?? "")?.id ?? "",
     );
+  const invalid =
+    !title.trim() ||
+    length < 1 ||
+    length > 1440 ||
+    (m.kind === "rule" &&
+      (!days.length || start === null || !!scheduleTime(start, length).error));
   const save = async () => {
+    if (invalid || start === null) return;
     if (
       await change((d) => {
         const common = {
@@ -72,7 +84,7 @@ export function TemplateEditor({ m }: { m: Template }) {
             days_of_week: days,
             start_min: start,
             is_active: r?.is_active ?? true,
-            starts_on: r?.starts_on ?? null,
+            starts_on: planned,
             block_type: rest ? "rest" : "task",
           });
         }
@@ -81,35 +93,8 @@ export function TemplateEditor({ m }: { m: Template }) {
     )
       close();
   };
-  return (
-    <ModalBox
-      title={
-        (m.kind === "rule" ? "반복 일정" : "즐겨찾기") +
-        (m.item ? " 수정" : " 추가")
-      }
-      close={close}
-    >
-      <input
-        aria-label="제목"
-        placeholder="일정 제목"
-        maxLength={180}
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-      {m.kind === "rule" && (
-        <>
-          <Days value={days} set={setDays} />
-          <div className="row between">
-            <b>시작 시간</b>
-            <TimeChip value={start} set={setStart} />
-          </div>
-        </>
-      )}
-      <Length
-        n={length}
-        set={setLength}
-        label={m.kind === "rule" ? "소요시간" : "기본 소요시간"}
-      />
+  const settings = (
+    <>
       <label className="check">
         <input
           type="checkbox"
@@ -120,6 +105,103 @@ export function TemplateEditor({ m }: { m: Template }) {
       </label>
       {!rest && <GoalSelect date={today()} value={goal} set={setGoal} />}
       <Palette value={color} set={setColor} />
+    </>
+  );
+  const input = (
+    <input
+      aria-label={m.kind === "rule" ? "일정 제목" : "제목"}
+      placeholder="일정 제목"
+      maxLength={180}
+      value={title}
+      onChange={(e) => setTitle(e.target.value)}
+    />
+  );
+  if (m.kind === "rule") {
+    const toggle = (name: string) => setMore((v) => (v === name ? "" : name));
+    return (
+      <ModalBox
+        className="hf-sheet"
+        title={r ? "반복 일정 수정" : "반복 일정 추가"}
+        close={close}
+        focusContainerOnOpen
+      >
+        <div className="schedule-form">
+          <div className="sf-content">
+            <div className="sf-title">{input}</div>
+            <ScheduleFields
+              schedule
+              info={{ ...blank(), at: start, planned }}
+              minutes={length}
+              setMinutes={setLength}
+              more={more}
+              toggle={toggle}
+              patch={(fields) => {
+                if (fields.at !== undefined) setStart(fields.at);
+                if (fields.planned !== undefined) setPlanned(fields.planned);
+              }}
+              block={{
+                template: true,
+                repeat: (
+                  <div className="sf-option">
+                    <button
+                      className="sf-line"
+                      aria-expanded={more === "repeat"}
+                      onClick={() => toggle("repeat")}
+                    >
+                      <Repeat2 size={17} />
+                      <b>반복</b>
+                      <span className="has-value">
+                        {days.length
+                          ? repeatText([...days].sort().join(""))
+                          : "요일을 선택하세요"}
+                      </span>
+                      <ChevronRight size={16} />
+                    </button>
+                    {more === "repeat" && (
+                      <div className="sf-panel">
+                        <Days value={days} set={setDays} />
+                      </div>
+                    )}
+                  </div>
+                ),
+              }}
+            />
+            <div className="sf-block-meta">{settings}</div>
+          </div>
+          <footer className="sf-footer">
+            {m.item ? (
+              <button
+                className="text-btn"
+                onClick={async () => {
+                  if (
+                    await change((d) => {
+                      deleteRule(d, m.item!.id);
+                    })
+                  ) {
+                    close();
+                    toast("반복 일정을 삭제했어요");
+                  }
+                }}
+              >
+                반복 일정 삭제
+              </button>
+            ) : (
+              <button onClick={close}>취소</button>
+            )}
+
+            <button className="primary" disabled={invalid} onClick={save}>
+              {r ? "변경 저장" : "일정 저장"}
+            </button>
+          </footer>
+        </div>
+      </ModalBox>
+    );
+  }
+  return (
+    <ModalBox title={m.item ? "즐겨찾기 수정" : "즐겨찾기 추가"} close={close}>
+      {input}
+      <Length n={length} set={setLength} label="기본 소요시간" />
+      {settings}
       {m.item && m.kind === "favorite" && (
         <button
           className="text-btn"
@@ -135,33 +217,7 @@ export function TemplateEditor({ m }: { m: Template }) {
           즐겨찾기 삭제
         </button>
       )}
-      {m.item && m.kind === "rule" && (
-        <button
-          className="text-btn"
-          onClick={async () => {
-            if (
-              await change((d) => {
-                deleteRule(d, m.item!.id);
-              })
-            ) {
-              close();
-              toast("반복 일정을 삭제했어요");
-            }
-          }}
-        >
-          반복 일정 삭제
-        </button>
-      )}
-      <Actions
-        close={close}
-        save={save}
-        disabled={
-          !title.trim() ||
-          length < 1 ||
-          length > 1440 ||
-          (m.kind === "rule" && (!days.length || start + length > 1440))
-        }
-      />
+      <Actions close={close} save={save} disabled={invalid} />
     </ModalBox>
   );
 }

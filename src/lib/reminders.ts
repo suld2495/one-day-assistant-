@@ -43,7 +43,11 @@ export function dueReminders(
         block: b,
       });
     }
-    if (settings.notify_end_checkin && active(b.end_min)) {
+    if (
+      !b.capture?.stopwatch &&
+      settings.notify_end_checkin &&
+      active(b.end_min)
+    ) {
       const end =
         b.status === "in_progress"
           ? timing(b, now).end

@@ -108,6 +108,11 @@ plutil -insert ProgramArguments.1 -string "$release/server.js" "$next_plist"
 plutil -insert WorkingDirectory -string "$release" "$next_plist"
 plutil -insert EnvironmentVariables -json '{}' "$next_plist"
 plutil -insert EnvironmentVariables.HOSTNAME -string 127.0.0.1 "$next_plist"
+# Optional private HTTPS access. Serve terminates TLS and supplies identity.
+if [[ -s "$root/serve-host" && -s "$root/serve-login" ]]; then
+  plutil -insert EnvironmentVariables.HARUFLOW_SERVE_HOST -string "$(cat "$root/serve-host")" "$next_plist"
+  plutil -insert EnvironmentVariables.HARUFLOW_SERVE_LOGIN -string "$(cat "$root/serve-login")" "$next_plist"
+fi
 plutil -insert EnvironmentVariables.PORT -string "$port" "$next_plist"
 plutil -insert EnvironmentVariables.HARUFLOW_DATABASE_URL_FILE -string "$database_url_file" "$next_plist"
 plutil -insert RunAtLoad -bool YES "$next_plist"

@@ -1,4 +1,6 @@
 "use client";
+import { checkTask } from "@/lib/occurrences";
+import { CheckHistory } from "./ProgressCheck";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -166,18 +168,25 @@ export function useFocus() {
     open(null);
     router.push("/timer/" + b.id);
   }
-  async function complete(b: Block) {
+  async function complete(b: Block, finishTask = false) {
     const now = new Date();
     let result: ReturnType<typeof completeNow> | undefined;
     if (
       (await change((d) => {
         result = completeNow(d, b, now);
+        const task = d.weekly_tasks.find((t) => t.id === b.weekly_task_id);
+        if (task?.details && !task.activity_goal && finishTask)
+          checkTask(task, b.capture?.occurrence ?? b.date, true);
       })) &&
       result
     ) {
       if (result.overflow)
         toast("자정을 넘는 다음 일정은 원래 시각을 유지했어요.");
-      if (result.next || result.shifted.length) {
+      if (
+        result.next ||
+        result.shifted.length ||
+        result.block.check_ins?.length
+      ) {
         open(result);
         router.push("/timer/" + b.id);
       } else {
@@ -377,7 +386,7 @@ export function FocusCard({
               완료
             </button>
           )}
-          {b && <Extend block={b} />}
+          {b && !b.capture?.stopwatch && <Extend block={b} />}
           {!running && (
             <button className="text-btn" onClick={() => postpone(focus)}>
               미루기
@@ -630,6 +639,9 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
   const rhythmOn =
     !waiting && b.status === "in_progress" && preferences.rhythm > 0;
   const done = b.status === "done";
+  const linked = data.weekly_tasks.find(
+    (t) => t.id === b.weekly_task_id && t.details && !t.activity_goal,
+  );
   const displayAt = (ms: number) =>
     ms === Date.parse(stamp(b.date, 1440))
       ? "24:00"
@@ -649,7 +661,9 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
         ? session!.focusRemaining
         : waiting
           ? waitRemaining
-          : t.wait || t.remaining;
+          : b.capture?.stopwatch
+            ? t.elapsed
+            : t.wait || t.remaining;
   const over = paused
     ? session!.breakRemaining !== null && faceTime < 0
     : !waiting && faceTime < 0;
@@ -712,12 +726,14 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
               ) +
               " – " +
               displayAt(Date.parse(b.actual_end_at ?? stamp(b.date, b.end_min)))
-            : "예정 " +
-              displayAt(startAt) +
-              " – " +
-              displayAt(endAt) +
-              " · " +
-              duration(Math.ceil((endAt - startAt) / 60000))}
+            : b.capture?.stopwatch
+              ? "스톱워치 · " + displayAt(startAt) + " 시작"
+              : "예정 " +
+                displayAt(startAt) +
+                " – " +
+                displayAt(endAt) +
+                " · " +
+                duration(Math.ceil((endAt - startAt) / 60000))}
         </p>
       </div>
       <div className="timer-face">
@@ -742,12 +758,21 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
         </div>
       </div>
       <div className="timer-controls">
+        {linked && b.status === "in_progress" && (
+          <button
+            className="text-btn"
+            disabled={busy}
+            onClick={() => complete(b, true)}
+          >
+            기록 종료하고 할 일도 완료
+          </button>
+        )}
         <small>
           {done
             ? "완료한 일정이에요"
             : waiting
               ? "휴식이 끝나면 자동으로 시작돼요"
-              : "완료 버튼을 누른 시각으로 작업이 종료돼요"}
+              : "휴식 시간을 빼고 실제 시간을 기록해요"}
         </small>
         {waiting ? (
           <>
@@ -778,7 +803,7 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
               disabled={busy}
               onClick={() => complete(b)}
             >
-              <Check /> 작업 완료
+              <Check /> 기록 종료
             </button>
           </>
         ) : (
@@ -788,7 +813,7 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
               disabled={busy || !!t.wait}
               onClick={() => complete(b)}
             >
-              <Check /> 작업 완료
+              <Check /> 기록 종료
             </button>
             <div className="segments">
               <button
@@ -802,7 +827,7 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
                 <Coffee />{" "}
                 {sessionDue ? suggestedBreak + "분 휴식 시작" : "잠시 쉬기"}
               </button>
-              <Extend block={b} />
+              {!b.capture?.stopwatch && <Extend block={b} />}
               <button disabled={!ready} onClick={() => setPicker("rhythm")}>
                 <Waves />{" "}
                 {preferences.rhythm
@@ -927,7 +952,7 @@ export function Transition({
             {recordTime(m.block.actual_start_at!)} –{" "}
             {recordTime(m.block.actual_end_at!)}
           </p>
-          <b>실제 집중 {recordedDuration(m.block)}</b>
+          <b>작업 기록 {recordedDuration(m.block)}</b>
           {m.block.paused_ms >= 60000 &&
             " · 휴식 " + duration(Math.floor(m.block.paused_ms / 60000))}
         </div>
@@ -935,6 +960,7 @@ export function Transition({
           기록 수정
         </button>
       </div>
+      <CheckHistory block={m.block} />
       {next && (
         <>
           <div className="next-card">

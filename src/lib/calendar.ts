@@ -1,3 +1,4 @@
+import { onDay } from "./occurrences";
 import { type Data, type Block, type Rule } from "./model";
 import { dateOf, plus, stamp } from "./time";
 export function occurrence(rule: Rule, date: string): Block {
@@ -63,9 +64,16 @@ export function linkedGoal(
   return activeGoals(d, date).find((t) => t.activity_goal?.[type].includes(id));
 }
 export function range(d: Data, first: string, last = first) {
-  return expandRecurringForRange(
+  const rows = expandRecurringForRange(
     d.recurring_rules,
-    d.schedule_blocks,
+    d.schedule_blocks.filter(
+      (b) =>
+        b.status !== "scheduled" ||
+        !b.weekly_task_id ||
+        !d.weekly_tasks.some(
+          (t) => t.id === b.weekly_task_id && t.details?.trashed,
+        ),
+    ),
     first,
     last,
   ).map((b) => {
@@ -79,6 +87,43 @@ export function range(d: Data, first: string, last = first) {
     const goal = linkedGoal(d, b.date, "ruleIds", b.recurring_rule_id);
     return goal ? { ...b, weekly_task_id: goal.id } : b;
   });
+  // Timed tasks keep one identity in the list and calendar. A saved run
+  // or moved occurrence replaces its virtual reservation on the original date.
+  const overrides = new Set(
+    d.schedule_blocks
+      .filter((b) => b.capture?.occurrence)
+      .map((b) => b.weekly_task_id + "/" + b.capture!.occurrence),
+  );
+  for (const t of d.weekly_tasks) {
+    const x = t.details;
+    if (!x || x.at === null || !t.estimated_min || t.activity_goal) continue;
+    for (let day = first; day <= last; day = plus(day, 1)) {
+      if (!onDay(t, day) || overrides.has(t.id + "/" + day)) continue;
+      const slot = occurrence(
+        {
+          id: t.id,
+          title: t.title,
+          color: t.color,
+          start_min: x.at,
+          duration_min: t.estimated_min,
+          days_of_week: [0],
+          is_active: true,
+          starts_on: null,
+          block_type: "task",
+        },
+        day,
+      );
+      rows.push({
+        ...slot,
+        weekly_task_id: t.id,
+        recurring_rule_id: null,
+        capture: { occurrence: day, tag: x.tag },
+      });
+    }
+  }
+  return rows.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.start_min - b.start_min,
+  );
 }
 export function saveBlock(d: Data, b: Block) {
   const row = { ...b, is_recurring_override: !!b.recurring_rule_id };
@@ -102,6 +147,20 @@ export function moveBlock(
     throw Error("같은 날 안에서 시작과 종료 시각을 선택해 주세요.");
   const end_min = start_min + length;
   const moved = { ...b, date, start_min, end_min };
+  if (moved.capture?.automatic)
+    moved.capture = { ...moved.capture, automatic: false };
+  const task = d.weekly_tasks.find((t) => t.id === b.weekly_task_id);
+  if (
+    task?.details &&
+    b.capture?.occurrence &&
+    !task.details.repeat &&
+    b.status === "scheduled"
+  ) {
+    task.details.planned = date;
+    task.details.at = start_min;
+    task.estimated_min = length;
+    moved.capture = { ...moved.capture, occurrence: date };
+  }
   if (date !== b.date || start_min !== b.start_min || end_min !== b.end_min) {
     if (
       b.status === "done" ||

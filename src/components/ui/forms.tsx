@@ -202,8 +202,10 @@ export function TimeChip({
 export function DateChip({
   value,
   set,
+  caption,
 }: {
   value: string;
+  caption?: string;
   set: (s: string) => void;
 }) {
   const [open, setOpen] = useState(false),
@@ -222,8 +224,8 @@ export function DateChip({
       className="date-pop"
       trigger={
         <>
-          <CalendarDays size={15} />
-          {label(value, "M/d (EEE)")}
+          {!caption && <CalendarDays size={15} />}
+          {caption ?? label(value, "M/d (EEE)")}
         </>
       }
     >

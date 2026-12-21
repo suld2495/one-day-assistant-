@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
+import { PlannerShell } from "@/components/Planner";
 import { Provider } from "@/components/Provider";
 import "react-day-picker/style.css";
 import "./globals.css";
+import "./workspace.css";
 const pretendard = localFont({
   src: "../../node_modules/pretendard/dist/web/variable/woff2/PretendardVariable.woff2",
   display: "swap",
@@ -18,7 +20,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ko" className={pretendard.variable}>
       <body>
-        <Provider>{children}</Provider>
+        <Provider>
+          <PlannerShell>{children}</PlannerShell>
+        </Provider>
       </body>
     </html>
   );

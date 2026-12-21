@@ -29,7 +29,11 @@ export function weeklyProgress(
     ...activeGoals(data, week),
     ...data.weekly_tasks.filter(
       (t) =>
-        !t.activity_goal && t.week_start === week && t.status !== "deferred",
+        !t.activity_goal &&
+        !t.details?.trashed &&
+        (t.details?.planned ? monday(t.details.planned) : t.week_start) ===
+          week &&
+        t.status !== "deferred",
     ),
   ];
   return tasks.map((task) => {
@@ -44,7 +48,17 @@ export function weeklyProgress(
       : task.completed_min;
     let planned = 0;
     for (const b of rows) {
-      if (b.weekly_task_id !== task.id || b.block_type === "rest") continue;
+      const matchTag =
+        goal &&
+        b.capture?.tag === task.title &&
+        !data.weekly_tasks.some(
+          (g) => g.id === b.weekly_task_id && g.activity_goal,
+        );
+      if (
+        (!matchTag && b.weekly_task_id !== task.id) ||
+        b.block_type === "rest"
+      )
+        continue;
       if (b.status === "done") {
         if (goal) actual += blockFocusMinutes(b);
         continue;
@@ -52,7 +66,8 @@ export function weeklyProgress(
       if (b.status === "in_progress" && b.date === day) {
         const active = timing(b, now);
         actual += Math.floor(active.elapsed / 60000);
-        planned += Math.max(0, Math.ceil(active.remaining / 60000));
+        if (!b.capture?.stopwatch)
+          planned += Math.max(0, Math.ceil(active.remaining / 60000));
         continue;
       }
       if (b.date < day) continue;
@@ -277,6 +292,12 @@ export function placeToday(
     ...makeBlock(task.title, slot.date, slot.start, slot.minutes, task.color),
     weekly_task_id: id,
   };
+  const linked = d.weekly_tasks.find((t) => t.id === id);
+  if (linked?.details && !linked.details.repeat && !linked.activity_goal) {
+    linked.details.planned = day;
+    linked.details.at = slot.start;
+    linked.week_start = monday(day);
+  }
   saveBlock(d, block);
   return block;
 }

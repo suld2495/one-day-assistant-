@@ -33,6 +33,16 @@ export const rule = z
     starts_on: date.nullable(),
   })
   .refine((r) => r.start_min + r.duration_min <= 1440);
+export const checkIn = z.object({
+  askedAt: z.iso.datetime(),
+  elapsed: integer.nonnegative(),
+  answer: z
+    .enum(["focused", "distracted", "stuck", "break", "skipped"])
+    .optional(),
+  answeredAt: z.iso.datetime().optional(),
+  note: z.string().trim().max(200).optional(),
+});
+export type CheckIn = z.infer<typeof checkIn>;
 export const block = z
   .object({
     ...base,
@@ -48,6 +58,18 @@ export const block = z
     weekly_task_id: id.nullable(),
     paused_at: z.iso.datetime({ offset: true }).nullable(),
     paused_ms: integer.nonnegative(),
+    capture: z
+      .object({
+        occurrence: date.optional(),
+        tag: z.string().max(60).optional(),
+        notes: z.string().max(6000).optional(),
+        hiddenByCompletion: z.boolean().optional(),
+        automatic: z.boolean().optional(),
+        stopwatch: z.boolean().optional(),
+        source: id.optional(),
+      })
+      .nullish(),
+    check_ins: z.array(checkIn).nullish(),
   })
   .refine((b) => b.end_min > b.start_min);
 // The same activity can recur for many weeks. Only the target and template
@@ -61,11 +83,27 @@ export const activityGoal = z.object({
     .default([]),
   archivedFrom: date.optional(),
 });
+export const details = z.object({
+  planned: date.nullable(),
+  at: start.nullable(),
+  tag: z.string().max(60),
+  notes: z.string().max(6000),
+  parent: id.optional(),
+  repeat: z.string().max(18),
+  until: date.optional(),
+  exceptions: z.record(date, z.enum(["done", "skip"])).optional(),
+  trashed: z.boolean().optional(),
+  pin: z.boolean().optional(),
+  auto: z.boolean().optional(),
+  request: id.optional(),
+});
+export type Details = z.infer<typeof details>;
 export const task = z.object({
   activity_goal: activityGoal.nullish(),
   ...base,
   priority: z.enum(["must", "should", "could"]),
-  estimated_min: integer.positive(),
+  estimated_min: integer.nonnegative(),
+  details: details.nullish(),
   completed_min: integer.nonnegative(),
   week_start: date,
   due_date: date.nullable(),
@@ -79,6 +117,9 @@ export const settings = z
     active_end_min: positive,
     notify_before_min: z.union([z.literal(0), z.literal(5), z.literal(10)]),
     notify_end_checkin: z.boolean(),
+    progress_interval: z
+      .enum(["once", "random", "5", "10", "20", "off"])
+      .optional(),
     notify_evening_enabled: z.boolean(),
     notify_evening_min: start,
   })
@@ -229,5 +270,17 @@ export function seed(day = today()): Data {
       notify_evening_enabled: true,
       notify_evening_min: 1260,
     },
+  };
+}
+
+export function emptyPlanner(): Data {
+  const settings = seed().settings;
+  return {
+    version: 1,
+    settings: { ...settings, progress_interval: "once" },
+    favorites: [],
+    weekly_tasks: [],
+    recurring_rules: [],
+    schedule_blocks: [],
   };
 }

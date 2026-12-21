@@ -9,7 +9,7 @@ import {
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { focusPreferencesSchema, type FocusPreferences } from "./focus";
-import { schema, seed, type Data } from "./model";
+import { schema, emptyPlanner, type Data } from "./model";
 import { type LegacyPlanner, type Snapshot } from "./planner-data";
 import { legacyArchive, mergeLegacyPlanner } from "./planner-import";
 
@@ -123,7 +123,10 @@ export function readPlanner(): Snapshot {
   const db = database();
   return (
     readSnapshot(db) ??
-    transaction(db, () => readSnapshot(db) ?? insertSnapshot(db, seed(), 0))
+    transaction(
+      db,
+      () => readSnapshot(db) ?? insertSnapshot(db, emptyPlanner(), 0),
+    )
   );
 }
 
@@ -147,7 +150,8 @@ export function importPlanner(legacy: LegacyPlanner) {
     if (archive.changes === 0 && prior) return prior;
 
     const { snapshot, rhythms } = mergeLegacyPlanner(legacy, prior);
-    for (const { id, start, value } of rhythms) insertRhythm(db, id, start, value);
+    for (const { id, start, value } of rhythms)
+      insertRhythm(db, id, start, value);
     return insertSnapshot(db, snapshot.data, snapshot.revision);
   });
 }

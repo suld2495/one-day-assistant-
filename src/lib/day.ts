@@ -52,7 +52,9 @@ export function completeNow(data: Data, block: Block, now: Date) {
   let after: Block[],
     overflow = false;
   try {
-    after = rippleScheduleOnComplete(rows, old.id, end);
+    after = old.capture
+      ? rows.map((b) => (b.id === old.id ? { ...old, end_min: end } : b))
+      : rippleScheduleOnComplete(rows, old.id, end);
   } catch {
     overflow = true;
     after = rows.map((b) => (b.id === old.id ? { ...old, end_min: end } : b));
@@ -168,6 +170,7 @@ export function interruptionPlan(
           ...running,
           id: remainderId,
           start_min: until,
+          check_ins: undefined,
           status: "scheduled",
           actual_start_at: null,
           actual_end_at: null,
@@ -221,6 +224,7 @@ export function resolvePastTimer(
   if (end === null) {
     saveBlock(d, {
       ...row,
+      check_ins: undefined,
       status: "scheduled",
       actual_start_at: null,
       actual_end_at: null,
