@@ -41,14 +41,81 @@ export function dayState(rows: Block[], min: number) {
   return { current, next };
 }
 
-export function completeNow(data: Data, block: Block, now: Date) {
-  const rows = range(data, block.date);
-  const old = rows.find((b) => b.id === block.id);
-  if (!old || old.status === "done") throw Error("완료할 수 없는 일정이에요.");
+/**
+ * How a live block ends when the user ends the record. Nothing ends on its
+ * own at the planned time: forgetting to stop the timer is fixed by picking
+ * the end here, including a time typed in by hand.
+ */
+export type CompleteEndChoice =
+  | { kind: "planned" }
+  | { kind: "now" }
+  | { kind: "custom"; endMin: number };
+
+function resolveCompleteEnd(old: Block, choice: CompleteEndChoice, now: Date) {
   const day = today(now);
   if (day < old.date || (day === old.date && minute(now) < old.start_min))
     throw Error("시작 전 일정이에요.");
-  const end = day > old.date ? 1440 : Math.max(old.start_min + 1, minute(now));
+  const planned = timing(old, now);
+  if (choice.kind === "planned") {
+    // A stopwatch record has no planned end: its end_min is a one-minute
+    // placeholder, so ending "as planned" would erase the record.
+    if (old.capture?.stopwatch)
+      throw Error("스톱워치 기록은 예정 종료 시각이 없어요.");
+    if (planned.end > now.getTime())
+      throw Error(
+        "예정 종료 시각이 아직 오지 않았어요. 지금 시각으로 종료하거나 직접 입력해 주세요.",
+      );
+    return { at: planned.end, endMin: old.end_min };
+  }
+  if (choice.kind === "custom") {
+    if (
+      !Number.isInteger(choice.endMin) ||
+      choice.endMin < 1 ||
+      choice.endMin > 1440
+    )
+      throw Error("종료 시각을 입력해 주세요.");
+    const at = Date.parse(stamp(old.date, choice.endMin));
+    if (at <= planned.start)
+      throw Error("종료 시각은 시작 시각 이후로 정해 주세요.");
+    if (at > now.getTime())
+      throw Error("종료 시각은 현재 시각 이전으로 정해 주세요.");
+    return { at, endMin: choice.endMin };
+  }
+  return day > old.date
+    ? { at: Date.parse(stamp(old.date, 1440)), endMin: 1440 }
+    : { at: now.getTime(), endMin: Math.max(old.start_min + 1, minute(now)) };
+}
+
+function finishAt(block: Block, at: number): Block {
+  const finished = finishFocus(block, new Date(at));
+  // A break still running past the chosen end only counts up to that end
+  // (finishFocus already stops it there). The stored break total can also
+  // exceed the recorded span when the end is moved back before a long
+  // break, so keep it inside the record it describes.
+  const span = Math.max(0, at - Date.parse(finished.actual_start_at!));
+  return { ...finished, paused_ms: Math.min(finished.paused_ms, span) };
+}
+
+/** The record a choice would save, for previews. Throws on a bad choice. */
+export function previewCompleteEnd(
+  block: Block,
+  choice: CompleteEndChoice,
+  now: Date,
+): Block {
+  const { at, endMin } = resolveCompleteEnd(block, choice, now);
+  return finishAt({ ...block, end_min: endMin }, at);
+}
+
+export function completeAt(
+  data: Data,
+  block: Block,
+  choice: CompleteEndChoice,
+  now: Date,
+) {
+  const rows = range(data, block.date);
+  const old = rows.find((b) => b.id === block.id);
+  if (!old || old.status === "done") throw Error("완료할 수 없는 일정이에요.");
+  const { at, endMin: end } = resolveCompleteEnd(old, choice, now);
   let after: Block[],
     overflow = false;
   try {
@@ -59,11 +126,7 @@ export function completeNow(data: Data, block: Block, now: Date) {
     overflow = true;
     after = rows.map((b) => (b.id === old.id ? { ...old, end_min: end } : b));
   }
-  const at = day > old.date ? new Date(stamp(old.date, 1440)) : now;
-  const finished = finishFocus(
-    after.find((b) => b.id === old.id)!,
-    at,
-  );
+  const finished = finishAt(after.find((b) => b.id === old.id)!, at);
   persistDiff(
     data,
     rows,
@@ -86,6 +149,10 @@ export function completeNow(data: Data, block: Block, now: Date) {
         b.end_min > end,
     ),
   };
+}
+
+export function completeNow(data: Data, block: Block, now: Date) {
+  return completeAt(data, block, { kind: "now" }, now);
 }
 
 // Keep the running timer and its breaks intact. A gap absorbs an overrun

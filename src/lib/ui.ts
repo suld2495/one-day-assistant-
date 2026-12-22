@@ -16,6 +16,7 @@ export type Modal =
   | { kind: "record"; block: Block }
   | { kind: "detail"; block: Block }
   | { kind: "pastTimer"; block: Block; next?: Block; fromNow?: boolean }
+  | { kind: "completeEnd"; block: Block; finishTask?: boolean }
   | { kind: "goal"; item?: Task }
   | {
       kind: "complete";

@@ -18,7 +18,12 @@ import { toast } from "sonner";
 import { type Block } from "@/lib/model";
 import { minute, today, clock, duration, label, stamp } from "@/lib/time";
 import { range, saveBlock, moveBlock, freeSlot } from "@/lib/calendar";
-import { completeNow, resolvePastTimer } from "@/lib/day";
+import {
+  completeAt,
+  previewCompleteEnd,
+  resolvePastTimer,
+  type CompleteEndChoice,
+} from "@/lib/day";
 import { useScheduleChange } from "./useScheduleChange";
 import { RecordEditor } from "./RecordEditor";
 import { Extend } from "./Extend";
@@ -168,12 +173,19 @@ export function useFocus() {
     open(null);
     router.push("/timer/" + b.id);
   }
-  async function complete(b: Block, finishTask = false) {
+  function complete(b: Block, finishTask = false) {
+    open({ kind: "completeEnd", block: b, finishTask });
+  }
+  async function completeWith(
+    b: Block,
+    choice: CompleteEndChoice,
+    finishTask = false,
+  ) {
     const now = new Date();
-    let result: ReturnType<typeof completeNow> | undefined;
+    let result: ReturnType<typeof completeAt> | undefined;
     if (
       (await change((d) => {
-        result = completeNow(d, b, now);
+        result = completeAt(d, b, choice, now);
         const task = d.weekly_tasks.find((t) => t.id === b.weekly_task_id);
         if (task?.details && !task.activity_goal && finishTask)
           checkTask(task, b.capture?.occurrence ?? b.date, true);
@@ -203,9 +215,162 @@ export function useFocus() {
           },
         );
       }
+      return true;
     }
+    return false;
   }
-  return { start, complete };
+  return { start, complete, completeWith };
+}
+export function CompleteEndPicker({
+  block,
+  finishTask = false,
+  now,
+}: {
+  block: Block;
+  finishTask?: boolean;
+  now: Date;
+}) {
+  const { completeWith } = useFocus(),
+    open = useUI((s) => s.open),
+    stopwatch = !!block.capture?.stopwatch,
+    [customOpen, setCustomOpen] = useState(false),
+    [customEnd, setCustomEnd] = useState(() =>
+      today(now) > block.date
+        ? block.end_min
+        : stopwatch
+          ? Math.max(block.start_min + 1, Math.min(1440, minute(now)))
+          : Math.max(
+              block.start_min + 1,
+              Math.min(block.end_min, minute(now)),
+            ),
+    ),
+    [busy, setBusy] = useState(false);
+  const preview = (choice: CompleteEndChoice) => {
+    try {
+      return { block: previewCompleteEnd(block, choice, now), error: "" };
+    } catch (e) {
+      return { block: undefined, error: (e as Error).message };
+    }
+  };
+  const planned = preview({ kind: "planned" }),
+    current = preview({ kind: "now" }),
+    custom = preview({ kind: "custom", endMin: customEnd });
+  const endLabel = (done: Block) =>
+    done.end_min === 1440
+      ? "24:00"
+      : recordTime(done.actual_end_at!).slice(0, 5);
+  async function choose(choice: CompleteEndChoice) {
+    if (busy) return;
+    setBusy(true);
+    if (!(await completeWith(block, choice, finishTask))) setBusy(false);
+  }
+  const option = (
+    choice: CompleteEndChoice,
+    title: string,
+    result: ReturnType<typeof preview>,
+    primary: boolean,
+  ) => (
+    <button
+      type="button"
+      className={"complete-end-option" + (primary ? " primary" : "")}
+      disabled={busy || !result.block}
+      onClick={() => void choose(choice)}
+    >
+      <span>
+        <b>{title}</b>
+        <small>
+          {result.block
+            ? endLabel(result.block) +
+              " 종료 · 실제 집중 " +
+              recordedDuration(result.block)
+            : result.error}
+        </small>
+      </span>
+      <Check size={18} />
+    </button>
+  );
+  return (
+    <ModalBox
+      title="언제 끝냈어요?"
+      close={() => open(null)}
+      focusContainerOnOpen
+    >
+      <div className="note">
+        <b>{block.title}</b>
+        <p>
+          {stopwatch
+            ? "스톱워치 기록이에요. "
+            : "예정 " +
+              clock(block.start_min) +
+              " – " +
+              clock(block.end_min) +
+              " · "}
+          자동으로 종료되진 않아요. 고른 시각까지만 기록해요.
+          {finishTask && " 할 일도 함께 완료해요."}
+        </p>
+      </div>
+      <div className="complete-end-options">
+        {!stopwatch &&
+          option(
+            { kind: "planned" },
+            "예정 종료 시각으로 기록",
+            planned,
+            !!planned.block,
+          )}
+        {option(
+          { kind: "now" },
+          "지금 시각으로 기록",
+          current,
+          stopwatch || !planned.block,
+        )}
+        <button
+          type="button"
+          className={
+            "complete-end-option" + (customOpen ? " selected" : "")
+          }
+          aria-pressed={customOpen}
+          disabled={busy}
+          onClick={() => setCustomOpen(true)}
+        >
+          <span>
+            <b>직접 입력한 시각으로 기록</b>
+            <small>실제로 끝낸 시각을 직접 골라요</small>
+          </span>
+          <Clock3 size={18} />
+        </button>
+      </div>
+      {customOpen && (
+        <>
+          <div className="row between">
+            <b>종료 시각</b>
+            <TimeChip value={customEnd} set={setCustomEnd} />
+          </div>
+          <small aria-live="polite">
+            {custom.block ? (
+              "휴식을 뺀 실제 집중 " +
+              recordedDuration(custom.block) +
+              "으로 기록해요."
+            ) : (
+              <span role="alert">{custom.error}</span>
+            )}
+          </small>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => open(null)}>
+              취소
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !custom.block}
+              onClick={() => void choose({ kind: "custom", endMin: customEnd })}
+            >
+              이 시각으로 기록
+            </button>
+          </div>
+        </>
+      )}
+    </ModalBox>
+  );
 }
 export function FocusCard({
   b,
@@ -772,7 +937,7 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
             ? "완료한 일정이에요"
             : waiting
               ? "휴식이 끝나면 자동으로 시작돼요"
-              : "휴식 시간을 빼고 실제 시간을 기록해요"}
+              : "기록 종료를 누르면 종료 시각을 고를 수 있어요"}
         </small>
         {waiting ? (
           <>
@@ -842,7 +1007,11 @@ export function Timer({ b, now }: { b?: Block; now: Date }) {
         <Clock3 />
         {next
           ? gap < 0
-            ? "지금 완료하면 " + next.title + " · " + clock(min) + " 시작"
+            ? "다음 · " +
+              next.title +
+              " 예정 " +
+              clock(next.start_min) +
+              " · 지금 시각으로 종료하면 밀려요"
             : "다음 · " + clock(next.start_min) + " " + next.title
           : "오늘의 마지막 일정"}
         {next && gap >= 0 && <span>여유 {gap}분</span>}

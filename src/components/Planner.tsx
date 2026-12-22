@@ -59,6 +59,7 @@ import {
 } from "@/lib/time";
 import { type Block, type Data, type Task } from "@/lib/model";
 import {
+  CompleteEndPicker,
   PastTimer,
   Timer,
   Transition,
@@ -241,7 +242,7 @@ function Detail({ b, now }: { b: Block; now: Date }) {
           ) : current && !dirty ? (
             <button onClick={() => complete(b)}>
               <CheckCircle2 aria-hidden />
-              지금 완료
+              완료
             </button>
           ) : (
             past &&
@@ -289,7 +290,7 @@ function Detail({ b, now }: { b: Block; now: Date }) {
                 ? () => save(true)
                 : undefined
         }
-        completeLabel={current ? "지금 완료" : "예정대로 완료"}
+        completeLabel={current ? "완료" : "예정대로 완료"}
         onStart={child ? undefined : b.date === day ? () => start(b) : null}
         navigate={(item) => setChild(item.id === task.id ? null : item)}
         start={(t) => startEntry(t, undefined, date)}
@@ -786,6 +787,13 @@ export function Planner() {
         <RecordEditor block={modal.block} close={() => open(null)} />
       )}
       {modal?.kind === "complete" && <Transition m={modal} now={now} />}{" "}
+      {modal?.kind === "completeEnd" && (
+        <CompleteEndPicker
+          block={modal.block}
+          finishTask={modal.finishTask}
+          now={now}
+        />
+      )}
       {active && !timer && (
         <Link
           className={settings ? "mini-bar mini-bar-wide" : "mini-bar"}

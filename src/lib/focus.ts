@@ -331,7 +331,7 @@ export function saveCompletedBlock(d: Data, b: Block) {
   adjustTaskProgress(d, b, blockFocusMinutes(b));
 }
 
-/** For retrospective entries only. Live completion uses completeNow. */
+/** For retrospective entries only. Live completion uses completeAt. */
 export function markBlockDone(d: Data, b: Block, now = new Date()) {
   const current =
     range(d, b.date).find((row) => row.id === b.id) ??
